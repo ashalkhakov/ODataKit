@@ -29,10 +29,13 @@ NSString * const ODataUserInfoServed = @"OData.served";
   // Wire names, worked out once each (a read writes them for every row):
   // property -> its name, and entity -> its properties by name. What
   // names them (the naming, the schema, the served entities) setting
-  // anew forgets them.
+  // anew forgets them, and the entities' schema types with them.
   NSLock *_namesLock;
   NSMapTable<NSPropertyDescription *, NSString *> *_wireNames;
   NSMapTable<NSEntityDescription *, NSDictionary<NSString *, NSPropertyDescription *> *> *_propertiesByWireName;
+  // entity -> its type in the schema (NSNull: none), asked for every value
+  // a read writes.
+  NSMapTable<NSEntityDescription *, id> *_entityTypes;
 }
 
 - (instancetype)init
@@ -53,6 +56,8 @@ NSString * const ODataUserInfoServed = @"OData.served";
                                      valueOptions:NSPointerFunctionsStrongMemory];
   _propertiesByWireName = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
                                                 valueOptions:NSPointerFunctionsStrongMemory];
+  _entityTypes = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
+                                       valueOptions:NSPointerFunctionsStrongMemory];
   [_namesLock unlock];
 }
 
@@ -84,9 +89,18 @@ NSString * const ODataUserInfoServed = @"OData.served";
 - (ODataSchemaEntityType *)entityTypeForEntity:(NSEntityDescription *)entity
 {
   if (!self.schema || !entity) return nil;
+  [_namesLock lock];
+  id known = [_entityTypes objectForKey:entity];
+  [_namesLock unlock];
+  if (known) return known == [NSNull null] ? nil : known;
+  ODataSchemaEntityType *type;
   NSString *declared = entity.userInfo[ODataUserInfoType];
-  if ([declared isKindOfClass:[NSString class]]) return [self.schema entityTypeNamed:declared];
-  return [self.schema entityTypeWithSimpleName:entity.name ?: @""];
+  if ([declared isKindOfClass:[NSString class]]) type = [self.schema entityTypeNamed:declared];
+  else type = [self.schema entityTypeWithSimpleName:entity.name ?: @""];
+  [_namesLock lock];
+  [_entityTypes setObject:type ?: [NSNull null] forKey:entity];
+  [_namesLock unlock];
+  return type;
 }
 
 - (NSString *)qualifiedTypeForEntity:(NSEntityDescription *)entity
