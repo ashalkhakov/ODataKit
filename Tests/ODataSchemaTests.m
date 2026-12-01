@@ -209,6 +209,20 @@ static NSManagedObjectModel *OISZooModel(NSArray *extraAnimalAttributes)
   XCTAssertEqual([mapper.values edmTypeOfAttribute:animal.attributesByName[@"diet"]], ODataEdmEnum);
   XCTAssertEqualObjects(_store.metadataProblems, @[]);
 
+  // The entity's type is kept, and a new schema forgets it.
+  NSString *first = [mapper qualifiedTypeForEntity:keeper];
+  XCTAssertNotNil(first);
+  XCTAssertEqualObjects([mapper qualifiedTypeForEntity:keeper], first);
+  NSString *other = @"<edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">"
+                    @"<edmx:DataServices><Schema Namespace=\"Other\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">"
+                    @"<EntityType Name=\"Keeper\"><Key><PropertyRef Name=\"code\"/></Key><Property Name=\"code\" Type=\"Edm.String\"/></EntityType>"
+                    @"<EntityContainer Name=\"C\"><EntitySet Name=\"Keepers\" EntityType=\"Other.Keeper\"/></EntityContainer>"
+                    @"</Schema></edmx:DataServices></edmx:Edmx>";
+  mapper.schema = [ODataSchema schemaWithData:[other dataUsingEncoding:NSUTF8StringEncoding] error:NULL];
+  XCTAssertEqualObjects([mapper qualifiedTypeForEntity:keeper], @"Other.Keeper");
+  mapper.schema = _store.schema;
+  XCTAssertEqualObjects([mapper qualifiedTypeForEntity:keeper], first);
+
   NSArray *staff = [self fetch:@"Keeper" where:nil];
   XCTAssertEqual(staff.count, (NSUInteger)1);
   XCTAssertEqualObjects([staff.firstObject valueForKey:@"name"], @"Ann");

@@ -962,7 +962,11 @@ static NSArray<NSString *> *OISApplyTransformations(void)
 }
 @end
 
-@implementation OISServiceCall
+@implementation OISServiceCall {
+  // entity -> its served attributes, worked out once a request: every row
+  // of a read asks.
+  NSMapTable<NSEntityDescription *, NSArray<NSAttributeDescription *> *> *_servedAttributes;
+}
 
 - (ODataPropertyMapper *)mapper
 {
@@ -2140,13 +2144,27 @@ static NSUInteger OISExpandDepth(ODataQueryOptions *options)
 
 - (NSArray<NSAttributeDescription *> *)servedAttributesOf:(NSEntityDescription *)entity
 {
+  if (!entity) return @[];
+  @synchronized (self) {
+    NSArray *known = [_servedAttributes objectForKey:entity];
+    if (known) return known;
+  }
   // Sorted by name: -properties has no specified order.
   NSMutableArray *attributes = [NSMutableArray array];
-  for (NSString *name in [entity.attributesByName.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
-    NSAttributeDescription *attribute = entity.attributesByName[name];
+  NSDictionary *byName = entity.attributesByName;
+  for (NSString *name in [byName.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    NSAttributeDescription *attribute = byName[name];
     if ([self.service.writer typeNameForAttribute:attribute]) [attributes addObject:attribute];
   }
-  return attributes;
+  NSArray *served = [attributes copy];
+  @synchronized (self) {
+    if (!_servedAttributes) {
+      _servedAttributes = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
+                                                valueOptions:NSPointerFunctionsStrongMemory];
+    }
+    [_servedAttributes setObject:served forKey:entity];
+  }
+  return served;
 }
 
 - (NSMutableDictionary *)JSONForObject:(NSManagedObject *)object
