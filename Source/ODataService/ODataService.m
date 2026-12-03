@@ -1079,6 +1079,9 @@ static NSArray<NSString *> *OISApplyTransformations(void)
   NSInteger status = 500;
   NSMutableArray *details = [NSMutableArray array];
   NSString *target = error.userInfo[ODataErrorTargetKey];
+  // What it says, where not the error's own words: a validation's of one
+  // property, as its detail says it.
+  NSString *message = nil;
   // The service's own errors, and the host's (an authenticator's refusal).
   if ([error.domain isEqualToString:ODataServiceErrorDomain] || [error.domain isEqualToString:HSErrorDomain]) {
     status = error.code >= 400 && error.code < 600 ? error.code : 500;
@@ -1101,13 +1104,19 @@ static NSArray<NSString *> *OISApplyTransformations(void)
       }
       NSMutableDictionary *detail = [NSMutableDictionary dictionary];
       detail[@"code"] = [NSString stringWithFormat:@"%ld", (long)e.code];
-      detail[@"message"] = e.localizedDescription ?: @"Validation failed";
       if ([property isKindOfClass:[NSAttributeDescription class]] && [self.mapper servesProperty:property]) {
         detail[@"target"] = [self.mapper propertyForAttribute:(NSAttributeDescription *)property];
       } else if ([property isKindOfClass:[NSRelationshipDescription class]]
                  && [self.mapper servesProperty:property]) {
         detail[@"target"] = [self.mapper propertyForRelationship:(NSRelationshipDescription *)property];
       }
+      // Apple's Core Data leaves the property's place in its words for the
+      // caller to fill ("%{PROPERTY}@ is too small."): the property as the
+      // service names it.
+      NSString *said = e.localizedDescription ?: @"Validation failed";
+      NSString *named = detail[@"target"] ?: key;
+      if (named) said = [said stringByReplacingOccurrencesOfString:@"%{PROPERTY}@" withString:named];
+      detail[@"message"] = said;
       [details addObject:detail];
     }
     if (own) {
@@ -1116,6 +1125,7 @@ static NSArray<NSString *> *OISApplyTransformations(void)
       [details removeAllObjects];
     } else if (details.count == 1) {
       target = details[0][@"target"];
+      message = details[0][@"message"];
     }
   } else if ([error.domain isEqualToString:NSCocoaErrorDomain] && (error.code == 133020 || error.code == 133021)) {
     status = 409;  // NSManagedObjectMergeError, NSManagedObjectConstraintMergeError
@@ -1130,7 +1140,7 @@ static NSArray<NSString *> *OISApplyTransformations(void)
   }
   NSMutableDictionary *body = [NSMutableDictionary dictionary];
   body[@"code"] = error.userInfo[ODataErrorCodeKey] ?: [NSString stringWithFormat:@"%ld", (long)status];
-  body[@"message"] = error.localizedDescription ?: @"";
+  body[@"message"] = message ?: error.localizedDescription ?: @"";
   if (target) body[@"target"] = target;
   if (details.count) body[@"details"] = details;
   NSMutableDictionary *headers = [NSMutableDictionary dictionary];

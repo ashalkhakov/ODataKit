@@ -4778,6 +4778,19 @@ static NSComparisonPredicate *OISValidation(NSString *keyPath, NSPredicateOperat
   XCTAssertEqual(invalid.status, 400, @"%@", invalid.text);
   XCTAssertEqualObjects([[invalid.json[@"error"][@"details"] valueForKey:@"target"] sortedArrayUsingSelector:@selector(compare:)], (@[ @"Name", @"Price" ]),
                         @"Core Data's validation, each property named");
+  for (NSDictionary *detail in invalid.json[@"error"][@"details"])
+    XCTAssertFalse([detail[@"message"] containsString:@"%{"], @"each message says its property, no placeholder: %@", detail[@"message"]);
+
+  OISServiceResponse *negative = [self send:@"PATCH" path:@"Items(1)" headers:nil body:@{ @"Price": @-1 }];
+  XCTAssertEqual(negative.status, 400, @"%@", negative.text);
+  NSString *message = negative.json[@"error"][@"message"];
+  NSString *detail = [negative.json[@"error"][@"details"] firstObject][@"message"];
+  XCTAssertEqualObjects(negative.json[@"error"][@"target"], @"Price");
+  XCTAssertFalse([message containsString:@"%{"] || [detail containsString:@"%{"], @"no placeholder left: %@; %@", message, detail);
+#ifndef GNUSTEP
+  XCTAssertTrue([message containsString:@"Price"] && [detail containsString:@"Price"], @"Core Data's words, the property named as the service names it: %@; %@",
+                message, detail);
+#endif
 }
 
 - (NSURLRequest *)request:(NSString *)method in:(OISRecordingTransport *)transport since:(NSUInteger)index
