@@ -1071,6 +1071,33 @@ static NSArray<NSString *> *OISApplyTransformations(void)
   [self respondStatus:200 headers:all body:[text dataUsingEncoding:NSUTF8StringEncoding]];
 }
 
+// A validation error's words, naming the property as the service names it:
+// Apple's Core Data leaves its place for the caller to fill ("%{PROPERTY}@
+// is too small."); FreeCoreData gives no words, only the code, put in words
+// here.
+static NSString *OISValidationWords(NSError *error, NSString *named)
+{
+  id described = error.localizedDescription;
+  NSString *said = [described isKindOfClass:[NSString class]] ? described : nil;
+  if (!said.length || [said rangeOfCharacterFromSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]].location == NSNotFound) {
+    NSDictionary *meant = @{ @(NSManagedObjectValidationError) : @"is not a value it may have",
+                             @(NSValidationMissingMandatoryPropertyError) : @"is required",
+                             @(NSValidationRelationshipLacksMinimumCountError) : @"has too few",
+                             @(NSValidationRelationshipExceedsMaximumCountError) : @"has too many",
+                             @(NSValidationNumberTooLargeError) : @"is too large",
+                             @(NSValidationNumberTooSmallError) : @"is too small",
+                             @(NSValidationDateTooLateError) : @"is too late",
+                             @(NSValidationDateTooSoonError) : @"is too soon",
+                             @(NSValidationInvalidDateError) : @"is not a date",
+                             @(NSValidationStringTooLongError) : @"is too long",
+                             @(NSValidationStringTooShortError) : @"is too short",
+                             @(NSValidationStringPatternMatchingError) : @"does not match its pattern" };
+    NSString *words = meant[@(error.code)];
+    said = words ? [NSString stringWithFormat:@"%%{PROPERTY}@ %@.", words] : @"Validation failed";
+  }
+  return [said stringByReplacingOccurrencesOfString:@"%{PROPERTY}@" withString:named.length ? named : @"The value"];
+}
+
 // What an error answers with: a service error's own status; a failed
 // validation's 400, with a detail for each property; a conflict's 409;
 // anything else 500.
@@ -1110,13 +1137,7 @@ static NSArray<NSString *> *OISApplyTransformations(void)
                  && [self.mapper servesProperty:property]) {
         detail[@"target"] = [self.mapper propertyForRelationship:(NSRelationshipDescription *)property];
       }
-      // Apple's Core Data leaves the property's place in its words for the
-      // caller to fill ("%{PROPERTY}@ is too small."): the property as the
-      // service names it.
-      NSString *said = e.localizedDescription ?: @"Validation failed";
-      NSString *named = detail[@"target"] ?: key;
-      if (named) said = [said stringByReplacingOccurrencesOfString:@"%{PROPERTY}@" withString:named];
-      detail[@"message"] = said;
+      detail[@"message"] = OISValidationWords(e, detail[@"target"] ?: key);
       [details addObject:detail];
     }
     if (own) {

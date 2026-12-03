@@ -4787,10 +4787,8 @@ static NSComparisonPredicate *OISValidation(NSString *keyPath, NSPredicateOperat
   NSString *detail = [negative.json[@"error"][@"details"] firstObject][@"message"];
   XCTAssertEqualObjects(negative.json[@"error"][@"target"], @"Price");
   XCTAssertFalse([message containsString:@"%{"] || [detail containsString:@"%{"], @"no placeholder left: %@; %@", message, detail);
-#ifndef GNUSTEP
-  XCTAssertTrue([message containsString:@"Price"] && [detail containsString:@"Price"], @"Core Data's words, the property named as the service names it: %@; %@",
+  XCTAssertTrue([message containsString:@"Price"] && [detail containsString:@"Price"], @"the property named as the service names it: %@; %@",
                 message, detail);
-#endif
 }
 
 - (NSURLRequest *)request:(NSString *)method in:(OISRecordingTransport *)transport since:(NSUInteger)index
