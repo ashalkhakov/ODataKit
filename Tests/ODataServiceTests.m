@@ -8719,6 +8719,51 @@ static NSExpressionDescription *OISAggregateOf(NSString *function, NSString *key
   XCTAssertEqualObjects([self namesAs:@"ben@example.org" path:@"Locations"], (@[ @"A1 (dee)", @"B1 (ann)" ]));
 }
 
+// A term that cannot hold for the caller (a claim not held, a recursion
+// that ends at the depth limit, an intersection with either), reached
+// through a to-many: nothing by it, not a SQLite store that cannot read a
+// FALSEPREDICATE inside a SUBQUERY (#93). One that holds for anyone: any
+// member at all.
+- (void)testATermThatCannotHoldThroughAToMany
+{
+  [self serveWarehouses];
+  _service.permissions = [self permissions:@"{ Version = 1;\n"
+    "  Tuples = { WarehouseStaff = { object = warehouse; relation = role; user = \"user.email\"; }; };\n"
+    "  Entities = {\n"
+    "    Catalog = {\n"
+    "      keeper = ( { relation = keeper; from = warehouses; } );\n"
+    "      read = ( { relation = checker; from = warehouses; }, { relation = admin; from = warehouses; },\n"
+    "               { relation = keeper; from = warehouses; } );\n"
+    "    };\n"
+    "    Warehouse = {\n"
+    "      admin = ( { claim = roles; value = admin; } );\n"
+    "      checker = ( { all = ( { claim = roles; value = checker; }, { where = \"catalog.owner.email IN $user\"; } ); } );\n"
+    "      keeper = ( { direct = YES; }, { relation = keeper; from = catalog; } );\n"
+    "      read = ( { relation = keeper; } );\n"
+    "    };\n"
+    "    Location = { read = ( { claim = roles; value = admin; } ); };\n"
+    "    StockItem = { read = ( { relation = read; from = catalog; } ); };\n"
+    "  };\n"
+    "}"];
+  XCTAssertEqualObjects(_service.metadataProblems, @[]);
+  NSArray *(^names)(NSString *, NSArray *, NSString *) = ^NSArray *(NSString *email, NSArray *roles, NSString *path) {
+    OISServiceResponse *response = [self as:email claims:roles ? @{ @"roles": roles } : @{} send:@"GET"
+                                       path:[path stringByAppendingString:@"?$orderby=Id"] body:nil headers:nil];
+    XCTAssertEqual(response.status, 200, @"%@ %@ %@: %@", email, roles, path, response.text);
+    return [response.json[@"value"] valueForKey:@"Name"];
+  };
+  XCTAssertEqualObjects(names(@"eve@example.org", nil, @"Catalogs"), @[], @"no claim, no staff: nothing");
+  XCTAssertEqualObjects(names(@"eve@example.org", nil, @"StockItems"), @[]);
+  XCTAssertEqualObjects(names(nil, nil, @"Catalogs"), @[]);
+  XCTAssertEqualObjects(names(@"ben@example.org", nil, @"Catalogs"), @[ @"Stock" ], @"the Garage's keeper, through the recursion");
+  XCTAssertEqualObjects(names(@"ben@example.org", nil, @"StockItems"), @[ @"Oil filter" ]);
+  XCTAssertEqualObjects(names(@"eve@example.org", @[ @"admin" ], @"Catalogs"), @[ @"Stock" ], @"an admin: a catalog with warehouses");
+  XCTAssertEqualObjects(names(@"eve@example.org", @[ @"admin" ], @"Locations"), (@[ @"A1", @"B1" ]));
+  XCTAssertEqualObjects(names(@"eve@example.org", nil, @"Locations"), @[]);
+  XCTAssertEqualObjects(names(@"ann@example.org", @[ @"checker" ], @"Catalogs"), @[ @"Stock" ], @"the checker, its owner");
+  XCTAssertEqualObjects(names(@"eve@example.org", @[ @"checker" ], @"Catalogs"), @[], @"a checker, not the owner");
+}
+
 // An operation bound to a row: the relation call.<Name> on it, where the
 // entity defines one.
 - (void)testGrantsOnBoundOperations
