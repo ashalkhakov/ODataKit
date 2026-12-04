@@ -139,13 +139,36 @@ static NSString *OISConditionFormat(NSString *text, NSString *prefix, NSArray *i
   return out;
 }
 
-// Formats, each in parentheses, joined; none: nothing holds.
+static BOOL OISIsConstant(NSString *format)
+{
+  return [format isEqualToString:@"TRUEPREDICATE"] || [format isEqualToString:@"FALSEPREDICATE"];
+}
+
+// Formats, each in parentheses, joined by AND or OR; none: nothing holds.
+// TRUEPREDICATE and FALSEPREDICATE do not stay inside: one decides the
+// whole (TRUE an OR, FALSE an AND) or drops out, so a constant is only
+// ever the whole. Apple's SQLite store cannot read one within a SUBQUERY
+// (#93).
 static NSString *OISJoined(NSArray<NSString *> *formats, NSString *operator)
 {
   if (!formats.count) return @"FALSEPREDICATE";
+  BOOL any = [operator isEqualToString:@"OR"];
+  NSString *deciding = any ? @"TRUEPREDICATE" : @"FALSEPREDICATE", *neutral = any ? @"FALSEPREDICATE" : @"TRUEPREDICATE";
   NSMutableArray *grouped = [NSMutableArray array];
-  for (NSString *format in formats) [grouped addObject:[NSString stringWithFormat:@"(%@)", format]];
+  for (NSString *format in formats) {
+    if ([format isEqualToString:deciding]) return deciding;
+    if (![format isEqualToString:neutral]) [grouped addObject:[NSString stringWithFormat:@"(%@)", format]];
+  }
+  if (!grouped.count) return neutral;
   return [grouped componentsJoinedByString:[NSString stringWithFormat:@" %@ ", operator]];
+}
+
+// A format made since the arguments were `mark` long: a constant has read
+// none of them (what it was made of left out, with what it had added).
+static NSString *OISSettled(NSString *format, NSMutableArray *arguments, NSUInteger mark)
+{
+  if (OISIsConstant(format) && arguments.count > mark) [arguments removeObjectsInRange:NSMakeRange(mark, arguments.count - mark)];
+  return format;
 }
 
 #pragma mark The model
@@ -662,13 +685,15 @@ static BOOL OISClaimHolds(HSPrincipal *principal, NSString *claim, id value)
   NSString *visit = [NSString stringWithFormat:@"%@ %@ %@", entity.name, relation, prefix];
   if (depth > OISRelationDepth || [seen containsObject:visit]) return @"FALSEPREDICATE";
   [seen addObject:visit];
+  NSUInteger mark = arguments.count;
   NSMutableArray *alternatives = [NSMutableArray array];
   for (OISRelationTerm *term in [self termsOf:relation entity:entity] ?: @[]) {
-    [alternatives addObject:[self formatForTerm:term relation:relation entity:entity prefix:prefix principal:principal identities:identities
-                                      arguments:arguments depth:depth seen:seen]];
+    NSUInteger before = arguments.count;
+    [alternatives addObject:OISSettled([self formatForTerm:term relation:relation entity:entity prefix:prefix principal:principal
+                                                identities:identities arguments:arguments depth:depth seen:seen], arguments, before)];
   }
   [seen removeObject:visit];
-  return OISJoined(alternatives, @"OR");
+  return OISSettled(OISJoined(alternatives, @"OR"), arguments, mark);
 }
 
 // One term of the relation's definition, as a format.
@@ -722,6 +747,9 @@ static BOOL OISClaimHolds(HSPrincipal *principal, NSString *claim, id value)
       NSString *v = [NSString stringWithFormat:@"$v%lu", (unsigned long)depth + 1];
       NSString *member = [self formatForRelation:term.relation entity:destination prefix:v principal:principal identities:identities
                                        arguments:arguments depth:depth + 1 seen:seen];
+      // No member can: none, and no subquery; any can: any member at all.
+      if ([member isEqualToString:@"FALSEPREDICATE"]) return member;
+      if ([member isEqualToString:@"TRUEPREDICATE"]) return [NSString stringWithFormat:@"%@.@count > 0", path];
       return [NSString stringWithFormat:@"SUBQUERY(%@, %@, %@).@count > 0", path, v, member];
     }
     case OISTermWhere:
@@ -730,12 +758,14 @@ static BOOL OISClaimHolds(HSPrincipal *principal, NSString *claim, id value)
       return principal && OISClaimHolds(principal, term.claim, term.value) ? @"TRUEPREDICATE" : @"FALSEPREDICATE";
     case OISTermAll: {
       // Zanzibar's intersection: every one of them.
+      NSUInteger mark = arguments.count;
       NSMutableArray *each = [NSMutableArray array];
       for (OISRelationTerm *part in term.terms) {
-        [each addObject:[self formatForTerm:part relation:relation entity:entity prefix:prefix principal:principal identities:identities
-                                  arguments:arguments depth:depth seen:seen]];
+        NSUInteger before = arguments.count;
+        [each addObject:OISSettled([self formatForTerm:part relation:relation entity:entity prefix:prefix principal:principal
+                                            identities:identities arguments:arguments depth:depth seen:seen], arguments, before)];
       }
-      return OISJoined(each, @"AND");
+      return OISSettled(OISJoined(each, @"AND"), arguments, mark);
     }
   }
   return @"FALSEPREDICATE";
