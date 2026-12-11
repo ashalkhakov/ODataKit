@@ -34,6 +34,11 @@ static const NSTimeInterval ODSDeltaLinkKept = 3600;
   // kept (a sync that stops reads those rows again, and their links).
   NSMutableDictionary *_waiting;
   NSMutableDictionary<NSString *, id> *_heldLinks;
+  // What history says the app made since the outbox was filled (-sweep:…),
+  // and how far it was read: each sweep reads only what came after.
+  NSMutableSet<NSManagedObjectID *> *_made;
+  NSPersistentHistoryToken *_madeUpTo;
+  BOOL _madeRead;
 }
 
 - (instancetype)initWithEngine:(ODataSyncEngine *)engine remote:(ODataSyncRemote *)remote
@@ -48,6 +53,7 @@ static const NSTimeInterval ODSDeltaLinkKept = 3600;
   _client = [engine clientOf:remote];
   _waiting = [NSMutableDictionary dictionary];
   _heldLinks = [NSMutableDictionary dictionary];
+  _made = [NSMutableSet set];
   return self;
 }
 
@@ -277,6 +283,13 @@ static const NSTimeInterval ODSDeltaLinkKept = 3600;
   [_engine progressed:1];
 }
 
+- (void)forgetMade
+{
+  [_made removeAllObjects];
+  _madeUpTo = nil;
+  _madeRead = NO;
+}
+
 // Local objects of the set the remote did not name, deleted (but not one
 // made here and not sent yet). Not a peer's.
 - (void)sweep:(NSEntityDescription *)entity keeping:(NSSet<NSString *> *)seen context:(NSManagedObjectContext *)context
@@ -288,16 +301,21 @@ static const NSTimeInterval ODSDeltaLinkKept = 3600;
   // meanwhile: an object made since has no entry yet, and is as much this
   // device's to send. History is read for those once an object is found
   // that would go, and so after the objects were: one that is among them
-  // is in the history read after.
-  NSSet<NSManagedObjectID *> *madeSince = nil;
+  // is in the history read after. Read on from where the last sweep left
+  // off, not from the outbox's token again.
+  BOOL read = NO;
   for (NSManagedObject *object in [context executeFetchRequest:fetch error:NULL]) {
     NSDictionary *key = [_codec keyOfObject:object];
     NSString *keyText = [_codec keyTextOf:key entity:entity];
     if ([seen containsObject:keyText]) continue;
     NSManagedObject *entry = [_engine.store entryOf:entity.name keyText:keyText remote:_remote inContext:context];
     if (entry && [[entry valueForKey:@"operation"] integerValue] == ODataSyncOperationInsert) continue;
-    if (!madeSince) madeSince = [[[ODSUploader alloc] initWithEngine:_engine remote:_remote] madeSinceCollectedIn:context];
-    if ([madeSince containsObject:object.objectID]) continue;
+    if (!read) {
+      _madeUpTo = [[[ODSUploader alloc] initWithEngine:_engine remote:_remote] addMade:_made after:_madeRead ? _madeUpTo : nil
+                                                                                     in:context];
+      _madeRead = read = YES;
+    }
+    if ([_made containsObject:object.objectID]) continue;
     if (entry) [context deleteObject:entry];
     [context deleteObject:object];
     [_engine count:@"removed" by:1];
@@ -483,6 +501,7 @@ static BOOL ODSLinkIsUnder(NSString *link, NSURL *root)
   [_engine beginPhase:ODataSyncPhaseReceiving remote:_remote total:0];
   [_waiting removeAllObjects];
   [_heldLinks removeAllObjects];
+  [self forgetMade];
   NSManagedObjectContext *context = [_engine.store contextWritingAs:[self author]];
   __block BOOL ok = YES;
   __block NSError *failure = nil;
@@ -541,6 +560,7 @@ static BOOL ODSLinkIsUnder(NSString *link, NSURL *root)
   [_engine beginPhase:ODataSyncPhaseReceiving remote:_remote total:0];
   [_waiting removeAllObjects];
   [_heldLinks removeAllObjects];
+  [self forgetMade];
   NSManagedObjectContext *context = [_engine.store contextWritingAs:[self author]];
   __block BOOL ok = YES;
   __block NSError *failure = nil;

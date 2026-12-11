@@ -783,6 +783,34 @@ static NSManagedObjectModel *OSTGroupsModel(BOOL bookkeeping)
   XCTAssertEqualObjects([self values:@"id" of:@"Task" in:_server], (@[ made ]));
 }
 
+// One sweep has read history already (the Assets', for a stray) when the
+// app saves as the next set is read: the next sweep reads on from there,
+// and keeps what was saved.
+- (void)testWhatIsSavedAfterAnEarlierSweepReadHistoryIsKept
+{
+  OSTAnsweringTransport *transport = [[OSTAnsweringTransport alloc] init];
+  transport.service = _service;
+  _remote.transport = transport;
+  [self onDevice:^(NSManagedObjectContext *context) {
+    NSManagedObject *stray = [NSEntityDescription insertNewObjectForEntityForName:@"Asset" inManagedObjectContext:context];
+    [stray setValue:@99 forKey:@"id"];
+  }];
+  __block NSString *made = nil;
+  __block BOOL assetsAsked = NO;
+  __weak ODataSyncTests *weak = self;
+  transport.answer = ^NSInteger(NSURLRequest *request) {
+    if (![request.HTTPMethod isEqual:@"GET"]) return 0;
+    if ([request.URL.path hasSuffix:@"/Assets"]) assetsAsked = YES;
+    if (!made && assetsAsked && [request.URL.path hasSuffix:@"/Tasks"]) made = [weak makeTask:@"Check pump"];
+    return 0;
+  };
+  [self sync];
+  XCTAssertNotNil(made, @"the tasks asked for after the assets: %@", [transport.requests valueForKey:@"URL"]);
+  XCTAssertEqualObjects([self values:@"id" of:@"Asset" in:_device], (@[ @1, @2, @3 ]), @"the stray swept");
+  XCTAssertEqualObjects([self values:@"title" of:@"Task" in:_device], (@[ @"Check pump" ]), @"not swept");
+  XCTAssertEqualObjects([self values:@"title" of:@"Task" in:_server], (@[ @"Check pump" ]));
+}
+
 // What a down entity has here and the remote does not is the remote's to
 // take away, whenever it was saved: nothing sends it.
 - (void)testAStrayOfADownEntitySavedWhileItsSetIsReadIsSwept

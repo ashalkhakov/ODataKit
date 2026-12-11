@@ -146,13 +146,25 @@ static BOOL ODSOnlyHistoryTokens(NSPersistentHistoryTransaction *transaction)
   return archived ? [NSKeyedUnarchiver unarchivedObjectOfClass:[NSPersistentHistoryToken class] fromData:archived error:NULL] : nil;
 }
 
-- (NSSet<NSManagedObjectID *> *)madeSinceCollectedIn:(NSManagedObjectContext *)context
+- (NSPersistentHistoryToken *)addMade:(NSMutableSet<NSManagedObjectID *> *)made
+                                after:(NSPersistentHistoryToken *)token
+                                   in:(NSManagedObjectContext *)context
 {
-  NSPersistentHistoryChangeRequest *request = [NSPersistentHistoryChangeRequest fetchHistoryAfterToken:[self tokenIn:context]];
+  NSPersistentHistoryToken *from = token ?: [self tokenIn:context];
+  NSPersistentHistoryChangeRequest *request = [NSPersistentHistoryChangeRequest fetchHistoryAfterToken:from];
   request.resultType = NSPersistentHistoryResultTypeTransactionsAndChanges;
+  // Not what came from this remote (the download's own saves: after a set
+  // read whole, a change for each of its rows): the store leaves those
+  // out, changes and all, before they are read.
+  NSFetchRequest *others = [[NSFetchRequest alloc] init];
+  others.entity = [NSPersistentHistoryTransaction entityDescriptionWithContext:context];
+  others.predicate = [NSPredicate predicateWithFormat:@"author == nil OR author != %@",
+                                                      [ODataSyncDownAuthorPrefix stringByAppendingString:_remote.identifier]];
+  request.fetchRequest = others;
   NSPersistentHistoryResult *result = (NSPersistentHistoryResult *)[context executeRequest:request error:NULL];
-  NSMutableSet<NSManagedObjectID *> *made = [NSMutableSet set];
+  NSPersistentHistoryToken *last = from;
   for (NSPersistentHistoryTransaction *transaction in result.result) @autoreleasepool {
+    last = transaction.token ?: last;
     BOOL relayed = NO, fromPeer = NO;
     if (![self sends:transaction relayed:&relayed fromPeer:&fromPeer]) continue;
     for (NSPersistentHistoryChange *change in transaction.changes) {
@@ -163,7 +175,7 @@ static BOOL ODSOnlyHistoryTokens(NSPersistentHistoryTransaction *transaction)
       [made addObject:change.changedObjectID];
     }
   }
-  return made;
+  return last;
 }
 
 - (BOOL)fillOutbox:(NSManagedObjectContext *)context error:(NSError **)error
