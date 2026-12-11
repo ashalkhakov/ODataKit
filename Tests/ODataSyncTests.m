@@ -748,6 +748,93 @@ static NSManagedObjectModel *OSTGroupsModel(BOOL bookkeeping)
   XCTAssertEqualObjects([self values:@"id" of:@"Asset" in:_device], (@[ @1, @2 ]), @"read again, and what is gone swept");
 }
 
+// The outbox is filled before a set is read, and a whole read takes what
+// the remote did not name for gone there. What is saved in between is in
+// neither: it was made here, and is not the remote's to take away.
+- (void)testWhatIsSavedWhileASetIsReadWholeIsKept
+{
+  OSTAnsweringTransport *transport = [[OSTAnsweringTransport alloc] init];
+  transport.service = _service;
+  _remote.transport = transport;
+  __block NSString *made = nil;
+  __weak ODataSyncTests *weak = self;
+  transport.answer = ^NSInteger(NSURLRequest *request) {
+    // As the tasks are first asked for.
+    if (!made && [request.HTTPMethod isEqual:@"GET"] && [request.URL.path hasSuffix:@"/Tasks"]) made = [weak makeTask:@"Check pump"];
+    return 0;
+  };
+  [self sync];
+  XCTAssertNotNil(made, @"%@", [transport.requests valueForKey:@"URL"]);
+  XCTAssertEqualObjects([self values:@"title" of:@"Task" in:_device], (@[ @"Check pump" ]), @"not swept");
+  XCTAssertEqual(_engine.lastResult.removed, 0u);
+  XCTAssertEqualObjects([self values:@"title" of:@"Task" in:_server], (@[ @"Check pump" ]), @"and sent, by the same sync's upload");
+
+  // The same of a set read again whole (its delta link no longer followed),
+  // where the remote did lose a row meanwhile: that one goes, this one stays.
+  [self atServer:^(NSManagedObjectContext *context) {
+    [context deleteObject:[self object:@"Task" id:made in:context]];
+  }];
+  NSError *error = nil;
+  XCTAssertTrue([_service pruneHistoryBeforeDate:[NSDate dateWithTimeIntervalSinceNow:1] error:&error], @"%@", error);
+  made = nil;
+  [self sync];
+  XCTAssertNotNil(made);
+  XCTAssertEqualObjects([self values:@"id" of:@"Task" in:_device], (@[ made ]), @"the remote's deletion swept, the new one kept");
+  XCTAssertEqualObjects([self values:@"id" of:@"Task" in:_server], (@[ made ]));
+}
+
+// One sweep has read history already (the Assets', for a stray) when the
+// app saves as the next set is read: the next sweep reads on from there,
+// and keeps what was saved.
+- (void)testWhatIsSavedAfterAnEarlierSweepReadHistoryIsKept
+{
+  OSTAnsweringTransport *transport = [[OSTAnsweringTransport alloc] init];
+  transport.service = _service;
+  _remote.transport = transport;
+  [self onDevice:^(NSManagedObjectContext *context) {
+    NSManagedObject *stray = [NSEntityDescription insertNewObjectForEntityForName:@"Asset" inManagedObjectContext:context];
+    [stray setValue:@99 forKey:@"id"];
+  }];
+  __block NSString *made = nil;
+  __block BOOL assetsAsked = NO;
+  __weak ODataSyncTests *weak = self;
+  transport.answer = ^NSInteger(NSURLRequest *request) {
+    if (![request.HTTPMethod isEqual:@"GET"]) return 0;
+    if ([request.URL.path hasSuffix:@"/Assets"]) assetsAsked = YES;
+    if (!made && assetsAsked && [request.URL.path hasSuffix:@"/Tasks"]) made = [weak makeTask:@"Check pump"];
+    return 0;
+  };
+  [self sync];
+  XCTAssertNotNil(made, @"the tasks asked for after the assets: %@", [transport.requests valueForKey:@"URL"]);
+  XCTAssertEqualObjects([self values:@"id" of:@"Asset" in:_device], (@[ @1, @2, @3 ]), @"the stray swept");
+  XCTAssertEqualObjects([self values:@"title" of:@"Task" in:_device], (@[ @"Check pump" ]), @"not swept");
+  XCTAssertEqualObjects([self values:@"title" of:@"Task" in:_server], (@[ @"Check pump" ]));
+}
+
+// What a down entity has here and the remote does not is the remote's to
+// take away, whenever it was saved: nothing sends it.
+- (void)testAStrayOfADownEntitySavedWhileItsSetIsReadIsSwept
+{
+  OSTAnsweringTransport *transport = [[OSTAnsweringTransport alloc] init];
+  transport.service = _service;
+  _remote.transport = transport;
+  __block BOOL made = NO;
+  __weak ODataSyncTests *weak = self;
+  transport.answer = ^NSInteger(NSURLRequest *request) {
+    if (!made && [request.HTTPMethod isEqual:@"GET"] && [request.URL.path hasSuffix:@"/Assets"]) {
+      made = YES;
+      [weak onDevice:^(NSManagedObjectContext *context) {
+        NSManagedObject *stray = [NSEntityDescription insertNewObjectForEntityForName:@"Asset" inManagedObjectContext:context];
+        [stray setValue:@99 forKey:@"id"];
+      }];
+    }
+    return 0;
+  };
+  [self sync];
+  XCTAssertTrue(made);
+  XCTAssertEqualObjects([self values:@"id" of:@"Asset" in:_device], (@[ @1, @2, @3 ]));
+}
+
 - (void)testFilteredSets
 {
   _remote.filters = @{ @"Asset": @"Region eq 'North'" };

@@ -120,11 +120,68 @@ static BOOL ODSOnlyHistoryTokens(NSPersistentHistoryTransaction *transaction)
   [entry setValue:ODSArchive([[NSSet setWithArray:before] setByAddingObjectsFromSet:properties].allObjects) forKey:@"properties"];
 }
 
+// Whether a save's changes are this remote's to hear of: the app's are;
+// what came from this remote is not sent back, nor the engine's own
+// state; what came from another is passed on (relayed) when either is a
+// peer.
+- (BOOL)sends:(NSPersistentHistoryTransaction *)transaction relayed:(BOOL *)relayed fromPeer:(BOOL *)fromPeer
+{
+  *relayed = NO;
+  *fromPeer = NO;
+  if (![transaction.author hasPrefix:@"ODataSync."]) return YES;
+  if (![transaction.author hasPrefix:ODataSyncDownAuthorPrefix]) return NO;
+  NSString *source = [transaction.author substringFromIndex:ODataSyncDownAuthorPrefix.length];
+  if ([source isEqualToString:_remote.identifier]) return NO;
+  ODataSyncRemote *from = [_engine remoteWithIdentifier:source];
+  // One that is not among the remotes sent it to this device's peer server: a peer.
+  *fromPeer = !from || from.peer;
+  if (!_remote.peer && !*fromPeer) return NO;
+  *relayed = YES;
+  return YES;
+}
+
+- (NSPersistentHistoryToken *)tokenIn:(NSManagedObjectContext *)context
+{
+  NSData *archived = [[_engine.store stateOf:_remote inContext:context] valueForKey:@"historyToken"];
+  return archived ? [NSKeyedUnarchiver unarchivedObjectOfClass:[NSPersistentHistoryToken class] fromData:archived error:NULL] : nil;
+}
+
+- (NSPersistentHistoryToken *)addMade:(NSMutableSet<NSManagedObjectID *> *)made
+                                after:(NSPersistentHistoryToken *)token
+                                   in:(NSManagedObjectContext *)context
+{
+  NSPersistentHistoryToken *from = token ?: [self tokenIn:context];
+  NSPersistentHistoryChangeRequest *request = [NSPersistentHistoryChangeRequest fetchHistoryAfterToken:from];
+  request.resultType = NSPersistentHistoryResultTypeTransactionsAndChanges;
+  // Not what came from this remote (the download's own saves: after a set
+  // read whole, a change for each of its rows): the store leaves those
+  // out, changes and all, before they are read.
+  NSFetchRequest *others = [[NSFetchRequest alloc] init];
+  others.entity = [NSPersistentHistoryTransaction entityDescriptionWithContext:context];
+  others.predicate = [NSPredicate predicateWithFormat:@"author == nil OR author != %@",
+                                                      [ODataSyncDownAuthorPrefix stringByAppendingString:_remote.identifier]];
+  request.fetchRequest = others;
+  NSPersistentHistoryResult *result = (NSPersistentHistoryResult *)[context executeRequest:request error:NULL];
+  NSPersistentHistoryToken *last = from;
+  for (NSPersistentHistoryTransaction *transaction in result.result) @autoreleasepool {
+    last = transaction.token ?: last;
+    BOOL relayed = NO, fromPeer = NO;
+    if (![self sends:transaction relayed:&relayed fromPeer:&fromPeer]) continue;
+    for (NSPersistentHistoryChange *change in transaction.changes) {
+      if (change.changeType != NSPersistentHistoryChangeTypeInsert) continue;
+      // What the outbox takes (-fillOutbox:error:): not a down entity's.
+      ODataSyncDirection direction = [_model directionOfEntity:change.changedObjectID.entity];
+      if (direction == ODataSyncDirectionDown || direction == ODataSyncDirectionNone) continue;
+      [made addObject:change.changedObjectID];
+    }
+  }
+  return last;
+}
+
 - (BOOL)fillOutbox:(NSManagedObjectContext *)context error:(NSError **)error
 {
   NSManagedObject *state = [_engine.store stateOf:_remote inContext:context];
-  NSData *archived = [state valueForKey:@"historyToken"];
-  NSPersistentHistoryToken *token = archived ? [NSKeyedUnarchiver unarchivedObjectOfClass:[NSPersistentHistoryToken class] fromData:archived error:NULL] : nil;
+  NSPersistentHistoryToken *token = [self tokenIn:context];
   NSPersistentHistoryChangeRequest *request = [NSPersistentHistoryChangeRequest fetchHistoryAfterToken:token];
   request.resultType = NSPersistentHistoryResultTypeTransactionsAndChanges;
   NSPersistentHistoryResult *result = (NSPersistentHistoryResult *)[context executeRequest:request error:error];
@@ -154,18 +211,7 @@ static BOOL ODSOnlyHistoryTokens(NSPersistentHistoryTransaction *transaction)
     last = transaction.token ?: last;
     if (!moved && !ODSOnlyHistoryTokens(transaction)) moved = YES;
     BOOL relayed = NO, fromPeer = NO;
-    if ([transaction.author hasPrefix:@"ODataSync."]) {
-      // What came from this remote is not sent back, nor the engine's own
-      // state; what came from another is passed on when either is a peer.
-      if (![transaction.author hasPrefix:ODataSyncDownAuthorPrefix]) continue;
-      NSString *source = [transaction.author substringFromIndex:ODataSyncDownAuthorPrefix.length];
-      if ([source isEqualToString:_remote.identifier]) continue;
-      ODataSyncRemote *from = [_engine remoteWithIdentifier:source];
-      // One that is not among the remotes sent it to this device's peer server: a peer.
-      fromPeer = !from || from.peer;
-      if (!_remote.peer && !fromPeer) continue;
-      relayed = YES;
-    }
+    if (![self sends:transaction relayed:&relayed fromPeer:&fromPeer]) continue;
     for (NSPersistentHistoryChange *change in transaction.changes) @autoreleasepool {
       if (unsaved >= 500) {
         NSError *e = nil;

@@ -163,7 +163,10 @@ sequenceDiagram
 
 Collecting first means a change the device has not sent yet is known when
 the download meets the remote's version of the same object: it is a
-conflict, not something to overwrite or sweep.
+conflict, not something to overwrite or sweep. The app goes on saving
+while a set is read, though, and what it makes then is in no entry yet: a
+sweep reads history once more for what was made since, and leaves it for
+the upload.
 
 ## How conflicts are found
 

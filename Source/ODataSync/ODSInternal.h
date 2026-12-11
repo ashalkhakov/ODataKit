@@ -234,6 +234,14 @@ FOUNDATION_EXPORT NSSet<NSString *> *ODSChangedNames(NSDictionary *_Nullable bef
 // changed it too).
 - (BOOL)collect:(NSError **)error;
 - (BOOL)upload:(NSError **)error;
+// The objects history says were made after the token (nil: since the
+// outbox was last filled), by saves this remote is sent, added to made:
+// what the next filling makes entries of, and the outbox does not have
+// yet. Returns the token read up to, for the next call to go on from. In
+// context, on its queue; nothing written.
+- (nullable NSPersistentHistoryToken *)addMade:(NSMutableSet<NSManagedObjectID *> *)made
+                                         after:(nullable NSPersistentHistoryToken *)token
+                                            in:(NSManagedObjectContext *)context;
 @end
 
 NS_ASSUME_NONNULL_END
