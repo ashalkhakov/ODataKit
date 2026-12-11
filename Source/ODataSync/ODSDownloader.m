@@ -284,12 +284,20 @@ static const NSTimeInterval ODSDeltaLinkKept = 3600;
   if (_remote.peer) return;
   NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:entity.name];
   fetch.includesSubentities = YES;
+  // The outbox was filled before the set was asked for, and the app saves
+  // meanwhile: an object made since has no entry yet, and is as much this
+  // device's to send. History is read for those once an object is found
+  // that would go, and so after the objects were: one that is among them
+  // is in the history read after.
+  NSSet<NSManagedObjectID *> *madeSince = nil;
   for (NSManagedObject *object in [context executeFetchRequest:fetch error:NULL]) {
     NSDictionary *key = [_codec keyOfObject:object];
     NSString *keyText = [_codec keyTextOf:key entity:entity];
     if ([seen containsObject:keyText]) continue;
     NSManagedObject *entry = [_engine.store entryOf:entity.name keyText:keyText remote:_remote inContext:context];
     if (entry && [[entry valueForKey:@"operation"] integerValue] == ODataSyncOperationInsert) continue;
+    if (!madeSince) madeSince = [[[ODSUploader alloc] initWithEngine:_engine remote:_remote] madeSinceCollectedIn:context];
+    if ([madeSince containsObject:object.objectID]) continue;
     if (entry) [context deleteObject:entry];
     [context deleteObject:object];
     [_engine count:@"removed" by:1];

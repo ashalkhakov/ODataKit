@@ -234,6 +234,10 @@ FOUNDATION_EXPORT NSSet<NSString *> *ODSChangedNames(NSDictionary *_Nullable bef
 // changed it too).
 - (BOOL)collect:(NSError **)error;
 - (BOOL)upload:(NSError **)error;
+// The objects history says were made since the outbox was last filled, by
+// saves this remote is sent: what the next filling makes entries of, and
+// the outbox does not have yet. In context, on its queue; nothing written.
+- (NSSet<NSManagedObjectID *> *)madeSinceCollectedIn:(NSManagedObjectContext *)context;
 @end
 
 NS_ASSUME_NONNULL_END

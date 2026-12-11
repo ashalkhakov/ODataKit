@@ -224,7 +224,9 @@ Per remote, per `down` and `both` entity set:
    are followed however the service cuts them, a delta's too.
 3. **410 Gone** (the service no longer has the history from there): read
    the set again as in 1, and delete the local objects of the set it did
-   not return (mark and sweep).
+   not return (mark and sweep). Not one made here and not sent: one with
+   an insert in the outbox, or, saved while the set was being read, with
+   an insert in the history after the outbox's token.
 4. **Applying**: in the downloader's context, with transaction author
    `ODataSync.down.<remote>`: update or insert by key (a key index makes
    this a lookup); to-one navigation values (`@odata.bind`-shaped
