@@ -494,6 +494,41 @@ static NSString *OISElementType(NSString *typeName)
   return nil;
 }
 
+// Whether JSON is written as a value of the type is: a string for a
+// string, a number for a number (or, of an Int64 or a Decimal, the string
+// IEEE754Compatible makes of it), true or false for a boolean. null is of
+// every type. What the text says (a date that is none) is the decoding's
+// to find.
+static BOOL OISJSONIsOfType(id json, ODataEdmType edm)
+{
+  if (!json || json == [NSNull null]) return YES;
+  BOOL boolean = [json isKindOfClass:[@YES class]];
+  BOOL number = [json isKindOfClass:[NSNumber class]] && !boolean;
+  BOOL string = [json isKindOfClass:[NSString class]];
+  switch (edm) {
+    case ODataEdmBoolean: return boolean;
+    case ODataEdmInteger:
+    case ODataEdmInt64:
+      if (string) return OISInteger(json) != nil;
+      return number && [json doubleValue] == floor([json doubleValue]);
+    case ODataEdmDecimal: return number || (string && OISDecimal(json) != nil);
+    case ODataEdmDouble: return number || [@[ @"INF", @"-INF", @"NaN" ] containsObject:json];
+    case ODataEdmString:
+    case ODataEdmDateTimeOffset:
+    case ODataEdmDate:
+    case ODataEdmTimeOfDay:
+    case ODataEdmDuration:
+    case ODataEdmGuid:
+    case ODataEdmBinary: return string;
+    case ODataEdmEnum: return string || number;
+    case ODataEdmComplex: return [json isKindOfClass:[NSDictionary class]];
+    case ODataEdmCollection: return [json isKindOfClass:[NSArray class]];
+    case ODataEdmJSON:
+    case ODataEdmUnknown: return YES;
+  }
+  return YES;
+}
+
 // A complex value's type: the one it names in @odata.type (4.01: @type),
 // when that is the declared type or derives from it, else the declared one.
 - (ODataSchemaComplexType *)complexTypeOf:(NSDictionary *)value declared:(NSString *)typeName
@@ -584,9 +619,12 @@ static NSString *OISElementType(NSString *typeName)
     case ODataEdmCollection: {
       if (![json isKindOfClass:[NSArray class]]) return nil;
       NSString *element = OISElementType(typeName);
+      ODataEdmType elementEdm = element ? [self edmTypeNamed:element] : ODataEdmUnknown;
       NSMutableArray *values = [NSMutableArray array];
       for (id item in json) {
+        if (self.checksElements && !OISJSONIsOfType(item, elementEdm)) return nil;
         id decoded = element ? [self valueForJSON:item typeName:element] : item;
+        if (!decoded && self.checksElements) return nil;
         [values addObject:decoded ?: [NSNull null]];
       }
       return values;
@@ -620,7 +658,7 @@ static NSString *OISElementType(NSString *typeName)
 
 - (id)encode:(id)value edm:(ODataEdmType)edm typeName:(NSString *)typeName
 {
-  if (!value || value == [NSNull null]) return [NSNull null];
+  if (!value || value == [NSNull null]) return edm == ODataEdmCollection && self.writesNoCollectionAsEmpty ? (id)@[] : [NSNull null];
   if (edm == ODataEdmUnknown) edm = OISEdmTypeOfValue(value);
   switch (edm) {
     case ODataEdmJSON:

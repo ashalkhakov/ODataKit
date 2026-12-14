@@ -162,6 +162,7 @@ calling the client conformant.
 | Key paths through to-one relationships | `Nav/Prop` | ✅ | |
 | Key paths into complex values | `Address/City` | ✅ **live** | `address.city` or `address.City`: members are matched to the schema regardless of case, and literals are typed by the member (an `Edm.Date` member compares with a date). |
 | `ANY` / `ALL` on a collection of values | `Emails/any(x0:x0 eq …)`, `AddressInfo/any(x0:x0/City/Name eq …)` | ✅ **live** | Primitive elements are the lambda variable itself; complex ones are reached through their members. |
+| `tags CONTAINS %@`, `%@ IN tags` on a collection of values | `Tags/any(x0:x0 eq …)` | ✅ | The same question as `ANY tags == %@`; `CONTAINS[c]` compares in lower case. `CONTAINS` on a string is still `contains()`. ODataKit's own service answers all of them (docs/server-design.md, "Mapping Core Data to OData"). |
 | `rel == %@`, `!=`, `IN` with managed objects or object IDs | `Nav/Key eq …`, `not (…)`, `Nav/Key in (…)` | ✅ **live** | Compares keys through the to-one path; a compound key compares each part. An unsaved object is an error. |
 | `self == %@`, `self IN %@` | `Key eq …`, `Key in (…)` | ✅ | Inside a lambda, against the lambda variable. |
 | `ANY` / `ALL` on to-many | `Nav/any(x0:…)`, `Nav/all(x0:…)` | ✅ **live** | Split at the first to-many step; a further to-many step nests another lambda. `ANY` over a to-one path is the plain comparison. |

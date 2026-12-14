@@ -219,6 +219,57 @@
   [self assertPredicate:@"unitPrice + 1 > 20" filter:@"UnitPrice add 1 gt 20"];
 }
 
+// An attribute holding a collection of values (its OData.type a
+// Collection(...)): CONTAINS and IN ask whether some element is the value,
+// as ANY does, so they are written as any(); of a string, CONTAINS is
+// still contains().
+- (void)testContainsAndInOfACollectionOfValuesAreAny
+{
+  NSEntityDescription *note = [[NSEntityDescription alloc] init];
+  note.name = @"Note";
+  note.managedObjectClassName = @"NSManagedObject";
+  note.userInfo = @{ ODataUserInfoEntitySet: @"Notes" };
+  NSMutableArray *properties = [NSMutableArray array];
+  NSDictionary *types = @{ @"id": @[ @(NSInteger32AttributeType), @"" ], @"title": @[ @(NSStringAttributeType), @"" ],
+                           @"tags": @[ @(NSTransformableAttributeType), @"Collection(Edm.String)" ],
+                           @"scores": @[ @(NSTransformableAttributeType), @"Collection(Edm.Int64)" ],
+                           @"dates": @[ @(NSTransformableAttributeType), @"Collection(Edm.DateTimeOffset)" ] };
+  for (NSString *name in [types.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    NSAttributeDescription *attribute = [[NSAttributeDescription alloc] init];
+    attribute.name = name;
+    attribute.attributeType = (NSAttributeType)[types[name][0] unsignedIntegerValue];
+    if ([types[name][1] length]) attribute.userInfo = @{ ODataUserInfoType: types[name][1] };
+    if ([name isEqualToString:@"id"]) attribute.userInfo = @{ @"OData.key": @"YES" };
+    [properties addObject:attribute];
+  }
+  note.properties = properties;
+  NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+  model.entities = @[ note ];
+  ODataPredicateTranslator *translator = [[ODataPredicateTranslator alloc] initWithMapper:[[ODataPropertyMapper alloc] init] entity:note];
+  NSDictionary *expected = @{
+    @"ANY tags == 'x'": @"Tags/any(x0:x0 eq 'x')",
+    @"tags CONTAINS 'x'": @"Tags/any(x0:x0 eq 'x')",
+    @"'x' IN tags": @"Tags/any(x0:x0 eq 'x')",
+    @"tags CONTAINS[c] 'X'": @"Tags/any(x0:tolower(x0) eq tolower('X'))",
+    @"NOT (tags CONTAINS 'x')": @"not Tags/any(x0:x0 eq 'x')",
+    @"tags CONTAINS 'x' AND title == 'y'": @"Tags/any(x0:x0 eq 'x') and Title eq 'y'",
+    @"scores CONTAINS 3": @"Scores/any(x0:x0 eq 3)",
+    @"7 IN scores": @"Scores/any(x0:x0 eq 7)",
+    @"ALL scores < 5": @"Scores/all(x0:x0 lt 5)",
+    @"title CONTAINS 'x'": @"contains(Title, 'x')",
+  };
+  for (NSString *format in expected) {
+    NSError *error = nil;
+    NSString *got = [translator translatePredicate:[NSPredicate predicateWithFormat:format] error:&error];
+    XCTAssertEqualObjects(got, expected[format], @"%@: %@", format, error);
+    [self assertParses:got];
+  }
+  // An element's literal is the collection's element type's.
+  NSError *error = nil;
+  NSPredicate *dated = [NSPredicate predicateWithFormat:@"dates CONTAINS %@", ODataDateFromString(@"2026-03-04T05:06:07Z")];
+  XCTAssertEqualObjects([translator translatePredicate:dated error:&error], @"Dates/any(x0:x0 eq 2026-03-04T05:06:07Z)", @"%@", error);
+}
+
 // A model's name override that is no OData identifier: a problem of the
 // model, and an error of the fetch that names it, not an exception.
 - (void)testNameOverrideNoIdentifier

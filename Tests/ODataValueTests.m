@@ -320,6 +320,65 @@
   XCTAssertEqualObjects([_coder literalForValue:nil attribute:nil], @"null");
 }
 
+#pragma mark - Collections
+
+// A collection is never null (CSDL section 7.2.1): an attribute never
+// given one is written as the empty collection.
+- (void)testACollectionWithNoValueIsEmpty
+{
+  NSAttributeDescription *tags = [self attribute:NSTransformableAttributeType edm:@"Collection(Edm.String)"];
+  ODataValueCoder *serving = [[ODataValueCoder alloc] init];
+  serving.writesNoCollectionAsEmpty = YES;
+  XCTAssertEqualObjects([serving JSONForCoreDataValue:nil attribute:tags], @[]);
+  XCTAssertEqualObjects([serving JSONForCoreDataValue:[NSNull null] attribute:tags], @[]);
+  XCTAssertEqualObjects([serving JSONForCoreDataValue:(@[ @"a", @"b" ]) attribute:tags], (@[ @"a", @"b" ]));
+  XCTAssertEqualObjects([serving JSONForCoreDataValue:nil attribute:[self attribute:NSStringAttributeType edm:nil]], [NSNull null]);
+  XCTAssertEqualObjects([_coder JSONForCoreDataValue:nil attribute:tags], [NSNull null], @"a client's coder writes null");
+  XCTAssertEqualObjects([_coder coreDataValueForJSON:@[] attribute:tags], @[]);
+}
+
+// Elements as an attribute of their type would hold them, both ways.
+- (void)testCollectionsOfPrimitiveValues
+{
+  NSAttributeDescription *scores = [self attribute:NSTransformableAttributeType edm:@"Collection(Edm.Int64)"];
+  XCTAssertEqualObjects([_coder coreDataValueForJSON:(@[ @1, @"9007199254740993" ]) attribute:scores], (@[ @1, @9007199254740993LL ]));
+  XCTAssertEqualObjects([_coder JSONForCoreDataValue:(@[ @1, @9007199254740993LL ]) attribute:scores], (@[ @"1", @"9007199254740993" ]),
+                        @"IEEE754Compatible: as strings");
+  NSAttributeDescription *dates = [self attribute:NSTransformableAttributeType edm:@"Collection(Edm.DateTimeOffset)"];
+  NSDate *date = [self date:@"2026-03-04T05:06:07Z"];
+  XCTAssertEqualObjects([_coder coreDataValueForJSON:(@[ @"2026-03-04T05:06:07Z" ]) attribute:dates], (@[ date ]));
+  XCTAssertEqualObjects([_coder JSONForCoreDataValue:(@[ date ]) attribute:dates], (@[ @"2026-03-04T05:06:07Z" ]));
+  NSAttributeDescription *flags = [self attribute:NSTransformableAttributeType edm:@"Collection(Edm.Boolean)"];
+  XCTAssertEqualObjects([_coder coreDataValueForJSON:(@[ @YES, @NO ]) attribute:flags], (@[ @YES, @NO ]));
+  NSAttributeDescription *ratios = [self attribute:NSTransformableAttributeType edm:@"Collection(Edm.Double)"];
+  XCTAssertEqualObjects([_coder coreDataValueForJSON:(@[ @2, @0.25, @"INF" ]) attribute:ratios], (@[ @2.0, @0.25, @(INFINITY) ]));
+}
+
+// A coder that checks elements (a service's) reads no collection with an
+// element of another type; one that does not (a client's) reads what it
+// can of it.
+- (void)testCheckedElements
+{
+  NSDictionary *mistyped = @{ @"Collection(Edm.String)": @[ @[ @"a", @1 ], @[ @YES ], @[ @[ @"a" ] ] ],
+                              @"Collection(Edm.Int64)": @[ @[ @"x" ], @[ @1.5 ], @[ @YES ] ],
+                              @"Collection(Edm.Double)": @[ @[ @"1.5" ], @[ @NO ] ],
+                              @"Collection(Edm.Boolean)": @[ @[ @1 ], @[ @"true" ] ],
+                              @"Collection(Edm.DateTimeOffset)": @[ @[ @"yesterday" ], @[ @20260304 ] ] };
+  ODataValueCoder *checking = [[ODataValueCoder alloc] init];
+  checking.checksElements = YES;
+  for (NSString *type in mistyped) {
+    NSAttributeDescription *attribute = [self attribute:NSTransformableAttributeType edm:type];
+    for (NSArray *json in mistyped[type]) {
+      XCTAssertNil([checking coreDataValueForJSON:json attribute:attribute], @"%@: %@", type, json);
+      XCTAssertNotNil([_coder coreDataValueForJSON:json attribute:attribute], @"%@: %@", type, json);
+    }
+    XCTAssertNil([checking coreDataValueForJSON:@"a" attribute:attribute], @"%@: not a collection", type);
+    XCTAssertEqualObjects([checking coreDataValueForJSON:(@[ [NSNull null] ]) attribute:attribute], (@[ [NSNull null] ]), @"%@: a null element", type);
+  }
+  NSAttributeDescription *scores = [self attribute:NSTransformableAttributeType edm:@"Collection(Edm.Int64)"];
+  XCTAssertEqualObjects([checking coreDataValueForJSON:(@[ @"12", @3 ]) attribute:scores], (@[ @12, @3 ]), @"an Int64 as a string is one");
+}
+
 #pragma mark - Through the translator
 
 - (void)testPredicateLiteralsFollowTheComparedAttribute

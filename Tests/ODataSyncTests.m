@@ -302,6 +302,32 @@ static NSManagedObjectModel *OSTVehiclesModel(BOOL service)
   return model;
 }
 
+// Notes (both, with versions), each with its lists: tags (strings) and
+// scores (Int64), Transformable attributes holding arrays.
+static NSManagedObjectModel *OSTNotesModel(BOOL service)
+{
+  NSEntityDescription *note = [[NSEntityDescription alloc] init];
+  note.name = @"Note";
+  note.managedObjectClassName = @"NSManagedObject";
+  note.userInfo = @{ @"OData.entitySet": @"Notes", ODataSyncDirectionKey: @"both", ODataSyncVersionsKey: @"versions",
+                     ODataSyncModifiedKey: @"modified" };
+  NSMutableArray *properties = [NSMutableArray arrayWithObjects:OSTAttribute(@"id", NSUUIDAttributeType, YES), OSTAttribute(@"title", NSStringAttributeType, NO),
+                                OSTAttribute(@"versions", NSStringAttributeType, NO), OSTAttribute(@"modified", NSStringAttributeType, NO), nil];
+  NSDictionary *lists = @{ @"tags": @"Collection(Edm.String)", @"scores": @"Collection(Edm.Int64)" };
+  for (NSString *name in [lists.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    NSAttributeDescription *list = OSTAttribute(name, NSTransformableAttributeType, NO);
+    list.valueTransformerName = @"NSSecureUnarchiveFromData";
+    list.userInfo = @{ @"OData.type": lists[name] };
+    [properties addObject:list];
+  }
+  note.properties = properties;
+  NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+  model.entities = @[ note ];
+  if (service) [ODataSyncService addBookkeepingToModel:model configuration:nil];
+  else [ODataSyncEngine addBookkeepingToModel:model configuration:nil];
+  return model;
+}
+
 // Parts (both, with versions), each with its bins, one of them its
 // preferred (a cycle through two relationships: a bin's part, a part's
 // preferred bin); its label, each the other's (a one-to-one); its tags,
@@ -2264,6 +2290,68 @@ static NSManagedObjectModel *OSTGroupsModel(BOOL bookkeeping)
   [self sync:engines[1]];
   XCTAssertEqualObjects([NSSet setWithArray:[self values:@"name" of:@"Vehicle" in:devices[1]]], ([NSSet setWithObjects:@"Car", @"Truck", nil]));
   XCTAssertEqualObjects([self values:@"axles" of:@"Truck" in:devices[1]], (@[ @3 ]));
+}
+
+// An attribute holding a collection of values (a Transformable, its
+// OData.type a Collection(...)) goes up and comes down as an array: made on
+// a device, changed on another, each list replaced whole.
+- (void)testCollectionsOfValuesGoBothWays
+{
+  NSPersistentStoreCoordinator *server = [self coordinatorWithModel:OSTNotesModel(YES)];
+  ODataService *service = [[ODataService alloc] initWithPersistentStoreCoordinator:server
+                                                                       serviceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
+  ODataSyncService *syncing = [[ODataSyncService alloc] initWithService:service];
+  XCTAssertNotNil(syncing);
+  NSMutableArray<ODataSyncEngine *> *engines = [NSMutableArray array];
+  NSMutableArray<NSPersistentStoreCoordinator *> *devices = [NSMutableArray array];
+  for (NSUInteger i = 0; i < 2; i++) {
+    NSPersistentStoreCoordinator *device = [self coordinatorWithModel:OSTNotesModel(NO)];
+    ODataSyncEngine *engine = [[ODataSyncEngine alloc] initWithCoordinator:device];
+    ODataSyncRemote *remote = [ODataSyncRemote remoteWithServiceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
+    remote.transport = service;
+    [engine addRemote:remote];
+    [devices addObject:device];
+    [engines addObject:engine];
+  }
+  [self sync:engines[0]];
+  NSUUID *identifier = [NSUUID UUID];
+  [self in:devices[0] do:^(NSManagedObjectContext *context) {
+    NSManagedObject *note = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:context];
+    [note setValue:identifier forKey:@"id"];
+    [note setValue:@"Lists" forKey:@"title"];
+    [note setValue:@[ @"red", @"green" ] forKey:@"tags"];
+    [note setValue:@[ @1, @9007199254740993LL ] forKey:@"scores"];
+  }];
+  [self sync:engines[0]];
+  XCTAssertEqual(engines[0].lastResult.uploaded, 1u, @"%@", engines[0].lastResult);
+  XCTAssertEqualObjects([self values:@"tags" of:@"Note" in:server], (@[ @[ @"red", @"green" ] ]), @"went up, an array at the service");
+  XCTAssertEqualObjects([self values:@"scores" of:@"Note" in:server], (@[ @[ @1, @9007199254740993LL ] ]));
+  [self sync:engines[1]];
+  XCTAssertEqualObjects([self values:@"tags" of:@"Note" in:devices[1]], (@[ @[ @"red", @"green" ] ]), @"came down to another device");
+  XCTAssertEqualObjects([self values:@"scores" of:@"Note" in:devices[1]], (@[ @[ @1, @9007199254740993LL ] ]));
+
+  // Changed there: the list replaced, the other one emptied.
+  [self in:devices[1] do:^(NSManagedObjectContext *context) {
+    NSManagedObject *note = [[context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Note"] error:NULL] firstObject];
+    [note setValue:@[ @"blue" ] forKey:@"tags"];
+    [note setValue:@[] forKey:@"scores"];
+  }];
+  [self sync:engines[1]];
+  XCTAssertEqual(engines[1].lastResult.uploaded, 1u, @"%@", engines[1].lastResult);
+  XCTAssertEqualObjects([self values:@"tags" of:@"Note" in:server], (@[ @[ @"blue" ] ]));
+  [self sync:engines[0]];
+  XCTAssertEqualObjects([self values:@"tags" of:@"Note" in:devices[0]], (@[ @[ @"blue" ] ]), @"and back to the first");
+  XCTAssertEqualObjects([self values:@"scores" of:@"Note" in:devices[0]], (@[ @[] ]));
+  XCTAssertEqual(engines[0].lastResult.conflicts, 0u);
+  // Changed at the service: comes down in a delta.
+  [self in:server do:^(NSManagedObjectContext *context) {
+    NSManagedObject *note = [[context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Note"] error:NULL] firstObject];
+    [note setValue:@[ @"blue", @"served" ] forKey:@"tags"];
+  }];
+  [self sync:engines[0]];
+  XCTAssertEqualObjects([self values:@"tags" of:@"Note" in:devices[0]], (@[ @[ @"blue", @"served" ] ]));
+  [self sync:engines[0]];
+  XCTAssertEqual([engines[0] pendingChanges].count, 0u, @"what came down is not sent back: %@", [engines[0] pendingChanges]);
 }
 
 #pragma mark Peers

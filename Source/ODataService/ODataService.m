@@ -4107,10 +4107,10 @@ static id OISSparseAtPath(NSArray<NSString *> *path, NSArray<NSNumber *> *collec
   ODataQueryOptions *options = self.request.options;
   if (self.parent || self.members || self.referencesOnly || self.kind != OISTargetCollection) return NO;
   if (options.top || options.skip || (options.apply.count && ![self applyIsFiltersOnly])) return NO;
-  // A delta's rows are matched by the store: not those geo.distance chose.
-  if ([self filterAsksDistance:options.filter computed:[self computedNamesOf:options]]) return NO;
+  // A delta's rows are matched by the store: not what only memory filters.
+  if ([self filterIsForMemory:options.filter entity:self.entity computed:[self computedNamesOf:options]]) return NO;
   for (ODataApplyTransformation *t in options.apply) {
-    if ([self filterAsksDistance:t.filter computed:nil]) return NO;
+    if ([self filterIsForMemory:t.filter entity:self.entity computed:nil]) return NO;
   }
   return [[self.service handlerForEntity:OISRootEntity(self.entity)] canTrackChanges];
 }
@@ -6131,6 +6131,8 @@ static NSDateFormatter *OISHTTPDateFormatter(void)
   ODataValueCoder *coder = [[ODataValueCoder alloc] init];
   coder.schema = self.mapper.schema;
   coder.declaredTypeForAttribute = self.mapper.values.declaredTypeForAttribute;
+  coder.checksElements = YES;  // a collection with an element of another type is a 400
+  coder.writesNoCollectionAsEmpty = YES;  // and one with no value is served as []
   call.coder = coder;
 
   call.saves = saves;
