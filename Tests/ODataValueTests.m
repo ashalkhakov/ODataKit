@@ -163,6 +163,120 @@
   XCTAssertEqualObjects([_coder literalForValue:@1 attribute:attr], @"true");
 }
 
+#pragma mark - Geography points
+
+// A value: equal by its coordinates, archived securely, and through its
+// transformer, which a model names with no code to register it.
+- (void)testAPointIsAValue
+{
+  ODataGeographyPoint *seattle = [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321];
+  ODataGeographyPoint *high = [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321 altitude:@56];
+  XCTAssertEqual(seattle.latitude, 47.6062);
+  XCTAssertEqual(seattle.longitude, -122.3321);
+  XCTAssertNil(seattle.altitude);
+  XCTAssertEqualObjects(high.altitude, @56);
+  XCTAssertEqualObjects(seattle, [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321]);
+  XCTAssertEqual(seattle.hash, [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321].hash);
+  XCTAssertNotEqualObjects(seattle, high, @"an altitude tells them apart");
+  XCTAssertNotEqualObjects(seattle, [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3322]);
+  XCTAssertNotEqualObjects(seattle, @"SRID=4326;POINT(-122.3321 47.6062)");
+  XCTAssertEqualObjects([seattle copy], seattle);
+  XCTAssertEqual(([NSSet setWithObjects:seattle, [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321], high, nil]).count, 2u);
+
+  for (ODataGeographyPoint *point in @[ seattle, high ]) {
+    NSError *error = nil;
+    NSData *archived = [NSKeyedArchiver archivedDataWithRootObject:point requiringSecureCoding:YES error:&error];
+    XCTAssertNotNil(archived, @"%@", error);
+    XCTAssertEqualObjects([NSKeyedUnarchiver unarchivedObjectOfClass:[ODataGeographyPoint class] fromData:archived error:&error], point, @"%@", error);
+  }
+
+  NSValueTransformer *transformer = [NSValueTransformer valueTransformerForName:ODataGeographyPointTransformerName];
+  XCTAssertTrue([transformer isKindOfClass:[ODataGeographyPointTransformer class]], @"found by its name: %@", transformer);
+  XCTAssertEqualObjects(ODataGeographyPointTransformerName, @"ODataGeographyPointTransformer");
+  NSData *data = [transformer transformedValue:high];
+  XCTAssertTrue([data isKindOfClass:[NSData class]]);
+  XCTAssertEqualObjects([transformer reverseTransformedValue:data], high);
+  XCTAssertEqualObjects([transformer reverseTransformedValue:[transformer transformedValue:(@[ seattle, high ])]], (@[ seattle, high ]), @"an array of them too");
+  XCTAssertNil([transformer transformedValue:nil]);
+  XCTAssertNil([transformer reverseTransformedValue:[NSKeyedArchiver archivedDataWithRootObject:[NSURL URLWithString:@"http://example.test/"] requiringSecureCoding:YES error:NULL]],
+               @"nothing but points");
+}
+
+// A GeoJSON Point in a payload, well-known text in a URL: longitude first
+// in both.
+- (void)testAPointInJSONAndInAURL
+{
+  NSAttributeDescription *location = [self attribute:NSTransformableAttributeType edm:@"Edm.GeographyPoint"];
+  ODataGeographyPoint *portland = [ODataGeographyPoint pointWithLatitude:45.5152 longitude:-122.6784];
+  ODataGeographyPoint *high = [ODataGeographyPoint pointWithLatitude:45.5152 longitude:-122.6784 altitude:@15.5];
+  XCTAssertEqual([_coder edmTypeOfAttribute:location], ODataEdmGeographyPoint);
+
+  XCTAssertEqualObjects([_coder JSONForCoreDataValue:portland attribute:location], (@{ @"type": @"Point", @"coordinates": @[ @(-122.6784), @45.5152 ] }));
+  XCTAssertEqualObjects([_coder JSONForCoreDataValue:high attribute:location], (@{ @"type": @"Point", @"coordinates": @[ @(-122.6784), @45.5152, @15.5 ] }));
+  XCTAssertEqualObjects([_coder JSONForCoreDataValue:nil attribute:location], [NSNull null]);
+  XCTAssertEqualObjects([_coder coreDataValueForJSON:(@{ @"type": @"Point", @"coordinates": @[ @(-122.6784), @45.5152 ] }) attribute:location], portland);
+  XCTAssertEqualObjects([_coder coreDataValueForJSON:(@{ @"type": @"Point", @"coordinates": @[ @(-122.6784), @45.5152, @15.5 ] }) attribute:location], high);
+  XCTAssertEqualObjects([_coder coreDataValueForJSON:(@{ @"type": @"Point", @"coordinates": @[ @(-122.6784), @45.5152 ],
+                                                         @"crs": @{ @"type": @"name", @"properties": @{ @"name": @"EPSG:4326" } } }) attribute:location], portland);
+  XCTAssertEqualObjects([_coder coreDataValueForJSON:[NSNull null] attribute:location], [NSNull null]);
+  NSArray *none = @[ @"POINT(1 2)", @5, @[ @1, @2 ], @{ @"type": @"LineString", @"coordinates": @[ @[ @1, @2 ], @[ @3, @4 ] ] },
+                     @{ @"type": @"Point" }, @{ @"type": @"Point", @"coordinates": @[ @1 ] }, @{ @"type": @"Point", @"coordinates": @[ @1, @2, @3, @4 ] },
+                     @{ @"type": @"Point", @"coordinates": @[ @"1", @"2" ] }, @{ @"type": @"Point", @"coordinates": @[ @200, @10 ] },
+                     @{ @"type": @"Point", @"coordinates": @[ @10, @95 ] }, @{ @"type": @"Point", @"coordinates": @[ @YES, @NO ] },
+                     @{ @"type": @"Point", @"coordinates": @[ @1, @2 ], @"crs": @{ @"type": @"name", @"properties": @{ @"name": @"EPSG:3857" } } } ];
+  for (id json in none) XCTAssertNil([_coder coreDataValueForJSON:json attribute:location], @"%@ is no point", json);
+
+  XCTAssertEqualObjects([_coder literalForValue:portland attribute:location], @"geography'SRID=4326;POINT(-122.6784 45.5152)'");
+  XCTAssertEqualObjects([_coder literalForValue:high attribute:nil], @"geography'SRID=4326;POINT(-122.6784 45.5152 15.5)'", @"typed by its class");
+  XCTAssertEqualObjects(portland.wellKnownText, @"SRID=4326;POINT(-122.6784 45.5152)");
+  XCTAssertEqualObjects([ODataGeographyPoint pointWithLatitude:0 longitude:-0.0].wellKnownText, @"SRID=4326;POINT(0 0)");
+  XCTAssertEqualObjects([ODataGeographyPoint pointWithLatitude:1e-7 longitude:100].wellKnownText, @"SRID=4326;POINT(100 0.0000001)", @"no exponent");
+  NSDictionary *read = @{ @"SRID=4326;POINT(-122.6784 45.5152)": portland, @"srid=4326;point(-122.6784 45.5152)": portland,
+                          @"POINT(-122.6784 45.5152)": portland, @"SRID=4326;POINT (-122.6784  45.5152 15.5)": high,
+                          @"SRID=4326;POINT Z(-122.6784 45.5152 15.5)": high };
+  for (NSString *text in read) XCTAssertEqualObjects([ODataGeographyPoint pointWithWellKnownText:text], read[text], @"%@", text);
+  for (NSString *text in @[ @"", @"POINT", @"POINT()", @"POINT(1)", @"POINT(1 2 3 4)", @"POINT(1, 2)", @"SRID=3857;POINT(1 2)", @"POINT(200 10)",
+                            @"POINT(10 95)", @"LINESTRING(1 2, 3 4)", @"POINT(1 2) x", @"SRID=4326 POINT(1 2)" ]) {
+    XCTAssertNil([ODataGeographyPoint pointWithWellKnownText:text], @"%@ is no point", text);
+  }
+  XCTAssertEqualObjects([ODataGeographyPoint pointWithWellKnownText:portland.wellKnownText], portland, @"round trip");
+
+  // An array of them, as any collection.
+  NSAttributeDescription *route = [self attribute:NSTransformableAttributeType edm:@"Collection(Edm.GeographyPoint)"];
+  NSArray *json = @[ @{ @"type": @"Point", @"coordinates": @[ @(-122.6784), @45.5152 ] }, @{ @"type": @"Point", @"coordinates": @[ @(-122.6784), @45.5152, @15.5 ] } ];
+  XCTAssertEqualObjects([_coder coreDataValueForJSON:json attribute:route], (@[ portland, high ]));
+  XCTAssertEqualObjects([_coder JSONForCoreDataValue:(@[ portland, high ]) attribute:route], json);
+}
+
+// The great circle, in metres, on a sphere of the Earth's mean radius.
+- (void)testDistanceIsTheGreatCircle
+{
+  ODataGeographyPoint *origin = [ODataGeographyPoint pointWithLatitude:0 longitude:0];
+  XCTAssertEqual([origin distanceToPoint:origin], 0);
+  XCTAssertEqualWithAccuracy([origin distanceToPoint:[ODataGeographyPoint pointWithLatitude:0 longitude:1]], 111195.08, 0.01, @"a degree of the equator");
+  XCTAssertEqualWithAccuracy([origin distanceToPoint:[ODataGeographyPoint pointWithLatitude:90 longitude:0]], 10007557.22, 0.01, @"to the pole");
+  XCTAssertEqualWithAccuracy([origin distanceToPoint:[ODataGeographyPoint pointWithLatitude:0 longitude:180]], 20015114.44, 0.01, @"half way round");
+  ODataGeographyPoint *seattle = [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321];
+  ODataGeographyPoint *portland = [ODataGeographyPoint pointWithLatitude:45.5152 longitude:-122.6784 altitude:@15];
+  XCTAssertEqualWithAccuracy([seattle distanceToPoint:portland], 234010.84, 0.01);
+  XCTAssertEqualWithAccuracy([portland distanceToPoint:seattle], 234010.84, 0.01, @"either way; the altitude takes no part");
+  XCTAssertEqualWithAccuracy([[ODataGeographyPoint pointWithLatitude:10 longitude:179.5] distanceToPoint:[ODataGeographyPoint pointWithLatitude:10 longitude:-179.5]],
+                             109505.74, 0.01, @"across the date line, the short way");
+
+  // As an expression: a number, nil where there is no point.
+  NSExpression *distance = [ODataGeoDistanceExpression expressionForDistanceFromKeyPath:@"location" toPoint:seattle];
+  XCTAssertEqualWithAccuracy([[distance expressionValueWithObject:(@{ @"location": portland }) context:nil] doubleValue], 234010.84, 0.01);
+  XCTAssertNil([distance expressionValueWithObject:@{ @"location": [NSNull null] } context:nil]);
+  XCTAssertNil([distance expressionValueWithObject:@{} context:nil]);
+  XCTAssertEqualObjects(distance, [ODataGeoDistanceExpression expressionForDistanceFromKeyPath:@"location" toPoint:seattle]);
+  NSArray *places = @[ @{ @"name": @"Portland", @"location": portland }, @{ @"name": @"Seattle", @"location": seattle }, @{ @"name": @"Nowhere" } ];
+  NSPredicate *near = [NSComparisonPredicate predicateWithLeftExpression:distance rightExpression:[NSExpression expressionForConstantValue:@1000]
+                                                                modifier:NSDirectPredicateModifier type:NSLessThanPredicateOperatorType options:0];
+  XCTAssertEqualObjects([[places filteredArrayUsingPredicate:near] valueForKey:@"name"], (@[ @"Seattle" ]));
+  NSData *archived = [NSKeyedArchiver archivedDataWithRootObject:distance requiringSecureCoding:YES error:NULL];
+  XCTAssertEqualObjects([NSKeyedUnarchiver unarchivedObjectOfClass:[ODataGeoDistanceExpression class] fromData:archived error:NULL], distance);
+}
+
 #pragma mark - Everything else
 
 - (void)testDurationIsSecondsInADouble

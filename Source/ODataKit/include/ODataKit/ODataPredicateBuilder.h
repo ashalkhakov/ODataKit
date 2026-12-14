@@ -63,7 +63,10 @@ typedef NSPredicate * _Nullable (^ODataDynamicPropertyPredicate)(NSEntityDescrip
 // A boolean expression over the entity's properties: eq ne gt ge lt le in,
 // and or not, add sub mul div (and mod, on Apple), contains startswith
 // endswith, tolower toupper length now, any and all over to-many
-// relationships, $count of a to-many relationship, parameter aliases; type
+// relationships, $count of a to-many relationship, parameter aliases;
+// geo.distance between point attributes (Edm.GeographyPoint) and point
+// literals, in metres, as an ODataGeoDistanceExpression: a value for
+// memory only, since no store measures a great circle; type
 // casts (NS.Manager/Budget, Boss/NS.Manager, Staff/NS.Manager/$count,
 // cast(Boss,NS.Manager)) and isof(NS.Manager), isof(Boss,NS.Manager);
 // year, date, floor, ceiling and round compared with a literal, as a range

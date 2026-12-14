@@ -93,6 +93,7 @@ ODataKit_OBJC_FILES = \
 	Source/ODataKit/OISXML.m \
 	Source/ODataKit/ODataError.m \
 	Source/ODataKit/ODataExpression.m \
+	Source/ODataKit/ODataGeographyPoint.m \
 	Source/ODataKit/ODataLexer.m \
 	Source/ODataKit/ODataPropertyMapper.m \
 	Source/ODataKit/ODataPredicateBuilder.m \
@@ -108,6 +109,7 @@ ODataKit_HEADER_FILES = \
 	ODataXML.h \
 	ODataError.h \
 	ODataExpression.h \
+	ODataGeographyPoint.h \
 	ODataKit.h \
 	ODataPredicateBuilder.h \
 	ODataPropertyMapper.h \

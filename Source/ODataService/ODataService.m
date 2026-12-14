@@ -4107,6 +4107,11 @@ static id OISSparseAtPath(NSArray<NSString *> *path, NSArray<NSNumber *> *collec
   ODataQueryOptions *options = self.request.options;
   if (self.parent || self.members || self.referencesOnly || self.kind != OISTargetCollection) return NO;
   if (options.top || options.skip || (options.apply.count && ![self applyIsFiltersOnly])) return NO;
+  // A delta's rows are matched by the store: not those geo.distance chose.
+  if ([self filterAsksDistance:options.filter computed:[self computedNamesOf:options]]) return NO;
+  for (ODataApplyTransformation *t in options.apply) {
+    if ([self filterAsksDistance:t.filter computed:nil]) return NO;
+  }
   return [[self.service handlerForEntity:OISRootEntity(self.entity)] canTrackChanges];
 }
 

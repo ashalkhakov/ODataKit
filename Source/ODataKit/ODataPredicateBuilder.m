@@ -4,6 +4,7 @@
 #import "ODataPredicateBuilder.h"
 #import "ODataError.h"
 #import "ODataValue.h"
+#import "ODataGeographyPoint.h"
 #import <ODataKit/ODataApply.h>
 #import <ODataKit/ODataRegex.h>
 #include <math.h>
@@ -45,6 +46,9 @@ typedef NS_ENUM(NSInteger, OISTermKind) {
 // NSNumbers (Apple's SQLite store compares a computed value with an
 // NSDecimalNumber as text).
 @property (nonatomic) BOOL computed;
+// A number whatever it is made of (a distance, and arithmetic on one):
+// what it meets is a number too, with no attribute to say so.
+@property (nonatomic) BOOL number;
 // A widening cast of an integer attribute: what the store holds is whole
 // numbers still (OISHoldsIntegers).
 @property (nonatomic) BOOL castOfIntegers;
@@ -545,6 +549,9 @@ static BOOL OISIsIntegerType(NSAttributeType type)
   if (t.kind == OISTermLiteral) {
     BOOL ok;
     id value = [self valueOfLiteral:t.literal attribute:other.attribute ?: other.inner.attribute ok:&ok];
+    if (ok && other.number && value && ![value isKindOfClass:[NSNumber class]]) {
+      return [self fail:400 message:[NSString stringWithFormat:@"%@ is not a number", t.literal]];
+    }
     if (ok && other.computed && [value isKindOfClass:[NSNumber class]]) value = OISPlainNumber(value);
     return ok ? [NSExpression expressionForConstantValue:value] : nil;
   }
@@ -731,9 +738,11 @@ static BOOL OISIsIntegerType(NSAttributeType type)
   OISTerm *plainL = [[OISTerm alloc] init];
   plainL.computed = YES;
   plainL.attribute = l.attribute;
+  plainL.number = l.number;
   OISTerm *plainR = [[OISTerm alloc] init];
   plainR.computed = YES;
   plainR.attribute = r.attribute;
+  plainR.number = r.number;
   NSExpression *le = [self valueExpression:l typedBy:plainR];
   NSExpression *re = [self valueExpression:r typedBy:plainL];
   if (!le || !re) return nil;
@@ -743,6 +752,7 @@ static BOOL OISIsIntegerType(NSAttributeType type)
   t.attribute = l.attribute ?: r.attribute;
   t.guard = OISAnd(l.guard, r.guard);
   t.computed = YES;
+  t.number = l.number || r.number;
   t.nullables = [(l.nullables ?: @[]) arrayByAddingObjectsFromArray:r.nullables ?: @[]];
   return t;
 }
@@ -802,8 +812,52 @@ static BOOL OISIsIntegerType(NSAttributeType type)
   return t;
 }
 
+// geo.distance(a, b): the great circle between two points, in metres;
+// each a point attribute (an Edm.GeographyPoint) or a literal
+// (geography'SRID=4326;POINT(longitude latitude)'). A number like any
+// other, but measured in memory: no store measures a great circle, so the
+// service keeps a filter or an order that asks it to itself.
+- (OISTerm *)distanceTerm:(ODataExpression *)e
+{
+  NSArray<ODataExpression *> *args = e.arguments ?: @[];
+  if (e.operand || e.namedArguments || args.count != 2) return [self fail:400 message:@"geo.distance takes two points"];
+  NSMutableArray<NSExpression *> *points = [NSMutableArray array];
+  NSMutableArray<NSExpression *> *nullables = [NSMutableArray array];
+  NSPredicate *guard = nil;
+  for (ODataExpression *arg in args) {
+    OISTerm *p = [self term:arg];
+    if (!p) return nil;
+    if (p.kind == OISTermLiteral) {
+      NSString *text = [p.literal.literalType isEqualToString:@"Edm.GeographyPoint"] ? p.literal.value : nil;
+      ODataGeographyPoint *point = text ? [ODataGeographyPoint pointWithWellKnownText:text] : nil;
+      if (!point) {
+        return [self fail:400 message:[NSString stringWithFormat:@"%@ is not a point: geography'SRID=4326;POINT(longitude latitude)' is", p.literal]];
+      }
+      [points addObject:[NSExpression expressionForConstantValue:point]];
+      continue;
+    }
+    if (p.kind != OISTermValue || p.expression || p.caseFunction || p.stepFunction || !p.attribute ||
+        [self.mapper.values edmTypeOfAttribute:p.attribute] != ODataEdmGeographyPoint) {
+      return [self fail:400 message:[NSString stringWithFormat:@"%@ is not a point: geo.distance takes two", arg]];
+    }
+    [points addObject:[self pathExpression:p]];
+    [nullables addObjectsFromArray:p.nullables ?: @[]];
+    guard = OISAnd(guard, p.guard);
+  }
+  OISTerm *t = [[OISTerm alloc] init];
+  t.kind = OISTermValue;
+  t.expression = [ODataGeoDistanceExpression expressionForDistanceFrom:points[0] to:points[1]];
+  t.computed = YES;
+  t.number = YES;
+  t.guard = guard;
+  t.nullables = nullables;
+  t.wireName = e.description;
+  return t;
+}
+
 - (OISTerm *)callTerm:(ODataExpression *)e
 {
+  if ([e.name isEqualToString:@"geo.distance"]) return [self distanceTerm:e];
   if (e.operand || e.namedArguments || [e.name rangeOfString:@"."].location != NSNotFound) {
     return [self unsupported:[NSString stringWithFormat:@"The function %@", e.name]];
   }
@@ -2133,6 +2187,12 @@ static NSPredicate *OISSimplified(NSPredicate *p)
   NSMutableArray *descriptors = [NSMutableArray array];
   for (ODataOrderItem *item in items) {
     OISTerm *t = [build term:item.expression];
+    if (t.kind == OISTermValue && !t.expression && t.keyPath && t.attribute &&
+        [self.mapper.values edmTypeOfAttribute:t.attribute] == ODataEdmGeographyPoint) {
+      // Points have no order: by how far one is from another, they do.
+      [build fail:400 message:[NSString stringWithFormat:@"%@ is a point, with no order: geo.distance(%@, a point) has one", item.expression, item.expression]];
+      t = nil;
+    }
     if (t && (t.kind != OISTermValue || t.expression || t.caseFunction || t.variable || !t.keyPath || t.guard)) {
       [build unsupported:[NSString stringWithFormat:@"Ordering by %@", item.expression]];
       t = nil;

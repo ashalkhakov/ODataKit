@@ -409,6 +409,9 @@ typedef NS_ENUM(NSInteger, OISStoreAsk) { OISAskObjects, OISAskCount, OISAskGrou
 
 // The plan (OISServiceCall+Plan.m).
 @interface OISServiceCall (Plan)
+// Whether a filter asks geo.distance, which is measured here, over rows
+// read, and never by the store.
+- (BOOL)filterAsksDistance:(nullable ODataExpression *)filter computed:(nullable NSDictionary *)computed;
 - (nullable NSArray<NSPredicate *> *)fixedPredicatesSummary:(NSString * _Nullable * _Nullable)summary error:(NSError **)error;
 // A store's answer: known, or asked for (nil until it comes, or once it
 // failed), kept under key.

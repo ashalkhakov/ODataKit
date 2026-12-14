@@ -650,6 +650,8 @@ static BOOL OISCanHold(NSAttributeType core, NSString *edm, ODataSchema *schema)
 {
   // Complex values and collections: an NSDictionary or an NSArray.
   if ([edm hasPrefix:@"Collection("] || [schema complexTypeNamed:edm]) return core == NSTransformableAttributeType;
+  // A point on the Earth: an ODataGeographyPoint.
+  if ([edm isEqualToString:@"Edm.GeographyPoint"]) return core == NSTransformableAttributeType;
   if ([schema enumTypeNamed:edm]) {
     return core == NSStringAttributeType || core == NSInteger16AttributeType ||
            core == NSInteger32AttributeType || core == NSInteger64AttributeType;

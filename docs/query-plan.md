@@ -58,6 +58,12 @@ section 3.6): for `$filter` and `$compute` the input they filter or
 extend; for `$orderby` what the `$filter` left; in `$apply`, the
 transformation's input; within `$expand`, each parent's members.
 
+A filter's conjunct that measures a distance (`geo.distance(Location,
+geography'…')`: a point is an archive in every store, and none measures
+a great circle) is not pushed down either: it is a `filter()` here, over
+the scan with the rest of the filter, and the Sort (an `orderby()` when
+it is by distance), Limit and Count above it run here too.
+
 ## Logical and physical plans
 
 The planner makes the logical plan: the operators, in the order the

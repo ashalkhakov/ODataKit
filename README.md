@@ -178,7 +178,8 @@ At a glance, how each Core Data idea becomes OData and what runs where:
 
 ## Limitations
 
-- **Not mapped**: geography and geometry types; a snapshot (hidden) timeline;
+- **Not mapped**: geography and geometry types other than
+  `Edm.GeographyPoint`; a snapshot (hidden) timeline;
   `$index`; `$apply`'s `nest` and hierarchy transformations.
 - **Client**: `[d]` (diacritic-insensitive) predicates are refused, since OData
   has no such comparison; a predicate the service cannot filter by is an

@@ -8,6 +8,7 @@
 #import <ODataKit/ODataApply.h>
 #import "ODataError.h"
 #import "ODataFunctionExpression.h"
+#import <ODataKit/ODataGeographyPoint.h>
 #include <string.h>
 
 @interface ODataPredicateTranslator ()
@@ -558,6 +559,13 @@ static ODataExpression *OISAlongPath(ODataExpression *from, NSString *path, NSEr
   if ([expression isKindOfClass:[ODataTheseExpression class]]) return [self translateThese:(ODataTheseExpression *)expression error:error];
   if ([expression isKindOfClass:[ODataFunctionExpression class]]) {
     return [self translateODataFunction:(ODataFunctionExpression *)expression type:NULL attribute:NULL error:error];
+  }
+  // geo.distance(Location, geography'SRID=4326;POINT(lon lat)'): metres.
+  if ([expression isKindOfClass:[ODataGeoDistanceExpression class]]) {
+    ODataGeoDistanceExpression *distance = (ODataGeoDistanceExpression *)expression;
+    ODataExpression *from = [self expressionForValue:distance.from error:error];
+    ODataExpression *to = from ? [self expressionForValue:distance.to error:error] : nil;
+    return to ? [ODataExpression call:@"geo.distance" arguments:@[ from, to ] error:error] : nil;
   }
   NSString *name = expression.function;
   NSArray *args = expression.arguments ?: @[];

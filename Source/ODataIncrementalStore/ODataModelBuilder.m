@@ -4,6 +4,7 @@
 #import "ODataModelBuilder.h"
 #import "ODataPropertyMapper.h"
 #import "ODataValue.h"
+#import <ODataKit/ODataGeographyPoint.h>
 #import "ODataError.h"
 #import <ODataKit/ODataXML.h>
 #import "ODataRegex.h"
@@ -78,6 +79,12 @@ static BOOL OISAttributeType(NSString *edm, ODataSchema *schema, NSAttributeType
   if ([schema complexTypeNamed:edm]) {
     *type = NSTransformableAttributeType;
     *marked = [schema qualifiedName:edm];
+    return YES;
+  }
+  // A point on the Earth: Transformable, an ODataGeographyPoint.
+  if ([edm isEqualToString:@"Edm.GeographyPoint"]) {
+    *type = NSTransformableAttributeType;
+    *marked = edm;
     return YES;
   }
   if ([schema enumTypeNamed:edm]) {
@@ -372,6 +379,11 @@ static void OISApplyVocabularies(NSDictionary<NSString *, id> *annotations, ODat
         attr.valueTransformerName = @"NSSecureUnarchiveFromData";
         attr.attributeValueClassName = [marked isEqualToString:@"Org.OData.JSON.V1.JSON"] ? nil
                                      : property.isCollection ? @"NSArray" : @"NSDictionary";
+        // Points are no property-list values: a transformer of their own.
+        if ([marked hasSuffix:@"Edm.GeographyPoint"] || [marked hasSuffix:@"Edm.GeographyPoint)"]) {
+          attr.valueTransformerName = ODataGeographyPointTransformerName;
+          if (!property.isCollection) attr.attributeValueClassName = @"ODataGeographyPoint";
+        }
       }
       [own addObject:attr];
     }

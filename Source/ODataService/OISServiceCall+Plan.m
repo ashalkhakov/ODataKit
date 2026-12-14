@@ -64,11 +64,22 @@ static void OISAddConjuncts(ODataExpression *e, NSMutableArray *into)
   }
 }
 
+// Whether an expression asks geo.distance, itself or by a $compute name
+// that stands for one.
+static BOOL OISAsksDistance(ODataExpression *e, NSDictionary *computed, NSInteger depth)
+{
+  return [e partsPassingTest:^BOOL(ODataExpression *part) {
+    if (part.kind == ODataExpressionCall && [part.name isEqualToString:@"geo.distance"]) return YES;
+    id named = part.kind == ODataExpressionMember && !part.operand ? computed[part.name] : nil;
+    return [named isKindOfClass:[ODataExpression class]] && depth < 8 && OISAsksDistance(named, computed, depth + 1);
+  }].count > 0;
+}
+
 @implementation OISServiceCall (Plan)
 
 // Filters split: what the store evaluates, and what is evaluated here
-// (conjuncts naming dynamic properties it cannot filter by). NO when all
-// go to the store.
+// (conjuncts naming dynamic properties it cannot filter by, or asking
+// geo.distance). NO when all go to the store.
 - (BOOL)splitFilters:(NSArray<ODataExpression *> *)filters entity:(NSEntityDescription *)entity computed:(NSDictionary *)computed
                store:(NSMutableArray *)store here:(NSMutableArray *)here
 {
@@ -82,13 +93,23 @@ static void OISAddConjuncts(ODataExpression *e, NSMutableArray *into)
   return here.count > 0;
 }
 
+// Whether a filter asks geo.distance (by a $compute name too): measured
+// here, never by the store.
+- (BOOL)filterAsksDistance:(ODataExpression *)filter computed:(NSDictionary *)computed
+{
+  return filter && OISAsksDistance(filter, computed ?: @{}, 0);
+}
+
 // Whether a filter is evaluated here rather than by the store: it names a
 // dynamic property the store cannot filter by (kept in a Transformable,
-// see -[ODataEntitySetHandler storeFiltersDynamicProperties]).
+// see -[ODataEntitySetHandler storeFiltersDynamicProperties]), or asks
+// geo.distance, which no store measures.
 - (BOOL)filterIsForMemory:(ODataExpression *)filter entity:(NSEntityDescription *)entity computed:(NSDictionary *)computed
 {
+  if (!filter) return NO;
+  if (OISAsksDistance(filter, computed ?: @{}, 0)) return YES;
   ODataEntitySetHandler *handler = [self.service handlerForEntity:entity];
-  if (!filter || !handler.isOpenType || handler.storeFiltersDynamicProperties) return NO;
+  if (!handler.isOpenType || handler.storeFiltersDynamicProperties) return NO;
   return OISNamesUndeclared(filter, entity, self.mapper, computed ?: @{});
 }
 
@@ -115,6 +136,11 @@ static void OISAddConjuncts(ODataExpression *e, NSMutableArray *into)
     [names addObject:[NSString stringWithFormat:@"%@ of the %@", self.navigation.name, self.parent.entity.name]];
   }
   for (ODataExpression *filter in self.pathFilters) {
+    // The path's filter is the store's: what only memory evaluates is $filter's.
+    if (OISAsksDistance(filter, @{}, 0)) {
+      if (error) *error = ODataServiceError(501, [NSString stringWithFormat:@"/$filter(%@) is not supported in a path: ask it with $filter", filter]);
+      return nil;
+    }
     NSPredicate *predicate = [self.predicates predicateForExpression:filter entity:self.entity aliases:self.request.options.aliases
                                                                     computed:nil spans:self.planSpans error:error];
     if (!predicate) return nil;

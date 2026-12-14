@@ -44,8 +44,10 @@ typedef NS_ENUM(NSInteger, ODataExpressionKind) {
 // and enumeration members as the text of the literal.
 @property (nonatomic, readonly, strong, nullable) id value;
 // Edm.String, Edm.Int64, Edm.Decimal, Edm.Double, Edm.Boolean, Edm.Date,
-// Edm.DateTimeOffset, Edm.TimeOfDay, Edm.Guid, Edm.Duration, Edm.Binary;
-// an enumeration's qualified name; nil for null.
+// Edm.DateTimeOffset, Edm.TimeOfDay, Edm.Guid, Edm.Duration, Edm.Binary,
+// Edm.GeographyPoint (geography'SRID=4326;POINT(lon lat)': its text is
+// the well-known text, which ODataGeographyPoint reads); an enumeration's
+// qualified name; nil for null.
 @property (nonatomic, readonly, copy, nullable) NSString *literalType;
 @property (nonatomic, readonly, strong, nullable) ODataExpression *operand;
 @property (nonatomic, readonly, strong, nullable) ODataExpression *left;
@@ -79,7 +81,8 @@ typedef NS_ENUM(NSInteger, ODataExpressionKind) {
 // is a key, by its value, an expression, or a literal of a value (a
 // number, a string, or NSNull).
 - (ODataExpression *)expressionReplacing:(NSDictionary<NSString *, id> *)values;
-// A literal: a number, a string, a boolean NSNumber, or NSNull.
+// A literal: a number, a string, a boolean NSNumber, an
+// ODataGeographyPoint, or NSNull.
 + (instancetype)literalWithValue:(id)value;
 // A literal as OData writes it (2024-01-01, Zoo.Diet'Carnivore',
 // duration'P1D'); nil for text that is no literal.
