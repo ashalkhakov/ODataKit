@@ -63,7 +63,12 @@ typedef NSPredicate * _Nullable (^ODataDynamicPropertyPredicate)(NSEntityDescrip
 // A boolean expression over the entity's properties: eq ne gt ge lt le in,
 // and or not, add sub mul div (and mod, on Apple), contains startswith
 // endswith, tolower toupper length now, any and all over to-many
-// relationships, $count of a to-many relationship, parameter aliases; type
+// relationships, $count of a to-many relationship, parameter aliases;
+// any and all over an attribute's collection of values (Tags/any(t:t eq
+// 'x'), of a Transformable attribute holding an array, its OData.type a
+// Collection(...)) and its $count, the literals typed by the collection's
+// element type: a predicate for memory only (-expressionIsForMemory:...),
+// since no store reads inside a Transformable; type
 // casts (NS.Manager/Budget, Boss/NS.Manager, Staff/NS.Manager/$count,
 // cast(Boss,NS.Manager)) and isof(NS.Manager), isof(Boss,NS.Manager);
 // year, date, floor, ceiling and round compared with a literal, as a range
@@ -127,6 +132,14 @@ typedef NSPredicate * _Nullable (^ODataDynamicPropertyPredicate)(NSEntityDescrip
                                                             aliases:(nullable NSDictionary<NSString *, ODataExpression *> *)aliases
                                                            computed:(nullable NSDictionary<NSString *, ODataExpression *> *)computed;
 + (NSString *)spanKeyOfAttribute:(NSAttributeDescription *)attribute;
+// Whether what an expression stands for (a $filter's predicate, an
+// $orderby item's value) is evaluated in memory only, over objects read:
+// it reads the elements of a collection of values (any, all or $count of
+// an attribute holding an array), which a store keeps as one archive. One
+// that cannot be built at all is NO: building it says why.
+- (BOOL)expressionIsForMemory:(ODataExpression *)expression entity:(NSEntityDescription *)entity
+                      aliases:(nullable NSDictionary<NSString *, ODataExpression *> *)aliases
+                     computed:(nullable NSDictionary<NSString *, ODataExpression *> *)computed;
 - (nullable NSExpression *)valueExpressionForExpression:(ODataExpression *)expression
                                                  entity:(NSEntityDescription *)entity
                                                 aliases:(nullable NSDictionary<NSString *, ODataExpression *> *)aliases

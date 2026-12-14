@@ -208,7 +208,9 @@ it on the store.
 ### `$filter` as `NSPredicate`
 
 `ODataPredicateBuilder` writes every `$filter` as a predicate that the store
-evaluates, so no filtering happens in the service's memory. A function the
+evaluates, so no filtering happens in the service's memory (but for what is
+asked inside a collection of values or of a dynamic property kept in the
+entity, below). A function the
 store has no equivalent for works only when it is compared with a literal:
 the comparison is then rewritten into something the store does have.
 
@@ -234,6 +236,9 @@ the comparison is then rewritten into something the store does have.
 | `Products/$count($filter=Price gt 20) gt 2` | `count:(SUBQUERY(products, $p, $p.price > 20)) > 2` |
 | `Products/any()` | `products.@count > 0` |
 | `Products/$count gt 2` | `products.@count > 2` |
+| `Tags/any(t:t eq 'x')`, of an attribute holding an array | `count:(SUBQUERY(tags, $t, $t == 'x')) > 0`, over the rows read (in memory) |
+| `Tags/all(t:startswith(t, 'x'))` | `count:(SUBQUERY(tags, $t, NOT $t BEGINSWITH 'x')) == 0`, in memory |
+| `Tags/$count gt 2`, `Tags/any()` | `count:(tags) > 2`, `count:(tags) > 0`, in memory (no values counts as none) |
 | `isof(NS.Manager)` | `entity IN {Manager, and its sub-entities}` |
 | `cast(Boss, NS.Manager)/Budget gt 5` | Holds only for objects of that entity |
 
@@ -273,6 +278,7 @@ The regular expressions above are sketches; the builder makes them as trees
 | `$orderby` by a computed value beyond a path | Core Data sorts a fetch by key paths only: an `NSSortDescriptor` has no expression, and a fetch is not sorted by an `NSExpressionDescription` |
 | `sum` and `average` of decimals, `min` and `max` of strings, `countdistinct` | SQLite sums decimals as doubles, and SQL orders strings by collation rather than as `NSString` does; Core Data has no count of distinct values |
 | An expanded to-many's `$top` and `$skip` | Per parent: one fetch for every parent cannot page each one |
+| A `$filter` (or `$orderby`) that asks inside a collection of values: `Tags/any(t:t eq 'x')`, `Tags/all(…)`, `Tags/$count` | The collection is a Transformable attribute, an archive in every store (Apple's and FreeCoreData's SQLite, PostgreSQL and MySQL alike): there is no column to ask. The rest of the filter goes to the store; the rows it leaves are read (`maxRowsInMemory` at most), filtered, ordered, counted and paged here |
 | `$apply` after the first grouping, and `compute` and the top and bottom kin | Over grouped rows, which are the service's, not the store's |
 | A recursive hierarchy's nodes and parents, and `ancestors`, `descendants` and `traverse` | Core Data has no recursive query; the functions (`isdescendant`, …) are then `IN` a set of identifiers, in the store |
 

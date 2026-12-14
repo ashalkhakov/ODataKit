@@ -14,6 +14,8 @@ static const NSUInteger OISNestBatch = 500;
 // $levels=max is taken as this deep (Part 2 section 5.1.3.1).
 static const NSInteger OISNestMaxLevels = 32;
 
+static ODataExpression *OISPlanningStandIns(ODataExpression *e);
+
 static NSString *OISKeyOf(OISPlanNode *node, NSString *scope)
 {
   return [NSString stringWithFormat:@"%p/%@", (void *)node, scope ?: @""];
@@ -84,12 +86,21 @@ static void OISAddConjuncts(ODataExpression *e, NSMutableArray *into)
 
 // Whether a filter is evaluated here rather than by the store: it names a
 // dynamic property the store cannot filter by (kept in a Transformable,
-// see -[ODataEntitySetHandler storeFiltersDynamicProperties]).
+// see -[ODataEntitySetHandler storeFiltersDynamicProperties]), or reads
+// inside a collection of values (any, all or $count of an attribute
+// holding an array, a Transformable too).
 - (BOOL)filterIsForMemory:(ODataExpression *)filter entity:(NSEntityDescription *)entity computed:(NSDictionary *)computed
 {
+  if (!filter) return NO;
   ODataEntitySetHandler *handler = [self.service handlerForEntity:entity];
-  if (!filter || !handler.isOpenType || handler.storeFiltersDynamicProperties) return NO;
-  return OISNamesUndeclared(filter, entity, self.mapper, computed ?: @{});
+  if (handler.isOpenType && !handler.storeFiltersDynamicProperties && OISNamesUndeclared(filter, entity, self.mapper, computed ?: @{})) return YES;
+  // Only a lambda or a $count reads a collection, in the filter or in what
+  // a $compute name stands for: nothing else is asked.
+  NSArray *collections = [filter partsPassingTest:^BOOL(ODataExpression *part) {
+    return part.kind == ODataExpressionLambda || part.kind == ODataExpressionCount;
+  }];
+  if (!collections.count && !computed.count) return NO;
+  return [self.predicates expressionIsForMemory:OISPlanningStandIns(filter) entity:entity aliases:self.request.options.aliases computed:computed];
 }
 
 #pragma mark - Planning
@@ -115,6 +126,11 @@ static void OISAddConjuncts(ODataExpression *e, NSMutableArray *into)
     [names addObject:[NSString stringWithFormat:@"%@ of the %@", self.navigation.name, self.parent.entity.name]];
   }
   for (ODataExpression *filter in self.pathFilters) {
+    // The path's filter is the store's: what only memory evaluates is $filter's.
+    if ([self filterIsForMemory:filter entity:self.entity computed:nil]) {
+      if (error) *error = ODataServiceError(501, [NSString stringWithFormat:@"/$filter(%@) is not supported in a path: ask it with $filter", filter]);
+      return nil;
+    }
     NSPredicate *predicate = [self.predicates predicateForExpression:filter entity:self.entity aliases:self.request.options.aliases
                                                                     computed:nil spans:self.planSpans error:error];
     if (!predicate) return nil;

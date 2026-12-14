@@ -11,7 +11,7 @@
 typedef NS_ENUM(NSInteger, OISTermKind) {
   OISTermValue,       // a scalar: an attribute's value, a count, a computed value
   OISTermEntity,      // one object: $it, a lambda's variable, a to-one relationship
-  OISTermCollection,  // a to-many relationship
+  OISTermCollection,  // a to-many relationship, or an attribute's collection of values
   OISTermLiteral      // a literal, typed once it is known what it meets
 };
 
@@ -23,6 +23,9 @@ typedef NS_ENUM(NSInteger, OISTermKind) {
 @property (nonatomic, strong, nullable) NSExpression *expression;  // a computed value's
 @property (nonatomic, strong, nullable) NSAttributeDescription *attribute;  // types what it meets
 @property (nonatomic, strong, nullable) NSEntityDescription *entity;
+// A collection of values (an attribute holding an array: Collection(Edm.String))
+// and each of its elements: the elements' type, which types what one meets.
+@property (nonatomic, copy, nullable) NSString *elementTypeName;
 @property (nonatomic, copy, nullable) NSString *wireName;  // for messages
 @property (nonatomic, strong, nullable) ODataExpression *literal;
 @property (nonatomic, copy, nullable) NSString *caseFunction;  // tolower or toupper around `inner`
@@ -51,6 +54,66 @@ typedef NS_ENUM(NSInteger, OISTermKind) {
 @end
 
 @implementation OISTerm
+@end
+
+// An attribute's collection of values, as an array whatever the attribute
+// holds: none for nil (OData has no null collection, Part 3 section 7.2.1:
+// an attribute never given one is the empty one), so that counting it, and
+// a SUBQUERY over it, never meet nil. Evaluated in memory only: no store
+// reads inside a Transformable.
+@interface OISValuesExpression : NSExpression
+@property (nonatomic, strong) NSExpression *source;
++ (instancetype)valuesOf:(NSExpression *)source;
+@end
+
+@implementation OISValuesExpression
+
++ (instancetype)valuesOf:(NSExpression *)source
+{
+  OISValuesExpression *e = [[self alloc] initWithExpressionType:NSFunctionExpressionType];
+  e.source = source;
+  return e;
+}
+
+- (id)copyWithZone:(NSZone *)zone
+{
+  return self;
+}
+
+- (NSString *)function
+{
+  return @"values:";
+}
+
+- (NSArray *)arguments
+{
+  return @[ self.source ];
+}
+
+- (NSString *)description
+{
+  return [NSString stringWithFormat:@"values(%@)", self.source];
+}
+
+- (NSString *)predicateFormat
+{
+  return self.description;
+}
+
+- (id)expressionValueWithObject:(id)object context:(NSMutableDictionary *)context
+{
+  id value = nil;
+  @try {
+    value = [self.source expressionValueWithObject:object context:context];
+  } @catch (NSException *exception) {
+    value = nil;
+  }
+  if ([value isKindOfClass:[NSArray class]]) return value;
+  if ([value isKindOfClass:[NSOrderedSet class]]) return [value array];
+  if ([value isKindOfClass:[NSSet class]]) return [value allObjects];
+  return @[];
+}
+
 @end
 
 // The values of `inner` where f(inner) is n: from lower to upper, each
@@ -99,6 +162,13 @@ static BOOL OISIsPlainName(NSString *name)
 
 // The function an arithmetic operator is in NSExpression. gnustep-base
 // names them as its own parser writes them, and has no modulo.
+// Collection(Edm.String) is of Edm.String; nil for what is no collection.
+static NSString *OISElementTypeName(NSString *type)
+{
+  if (![type hasPrefix:@"Collection("] || ![type hasSuffix:@")"]) return nil;
+  return [type substringWithRange:NSMakeRange(11, type.length - 12)];
+}
+
 static NSString *OISArithmeticFunction(NSString *op)
 {
 #if defined(__APPLE__)
@@ -171,6 +241,9 @@ static NSPredicate *OISCompare(NSExpression *left, NSPredicateOperatorType type,
 @property (nonatomic, copy) ODataDynamicPropertyPredicate dynamicProperty;
 @property (nonatomic, strong, nullable) id userInfo;
 @property (nonatomic) BOOL sorting;
+// What was built reads inside a collection of values: memory's to
+// evaluate, no store's.
+@property (nonatomic) BOOL readsValues;
 // $compute's names, and how deep one stands for another.
 @property (nonatomic, copy) NSDictionary<NSString *, ODataExpression *> *computed;
 @property (nonatomic) NSInteger computeDepth;
@@ -374,6 +447,7 @@ static BOOL OISIsIntegerType(NSAttributeType type)
   if (base.kind != OISTermEntity && base.kind != OISTermCollection) {
     return [self unsupported:[NSString stringWithFormat:@"A cast of %@", base.wireName ?: @"a value"]];
   }
+  if (base.elementTypeName) return [self fail:400 message:[NSString stringWithFormat:@"%@ holds values, which are of no entity type", base.wireName]];
   if (![type isKindOfEntity:base.entity] && ![base.entity isKindOfEntity:type]) {
     return [self fail:400 message:[NSString stringWithFormat:@"%@ is not derived from %@, nor it from %@", name, base.entity.name, name]];
   }
@@ -520,6 +594,20 @@ static BOOL OISIsIntegerType(NSAttributeType type)
 
 #pragma mark Literals
 
+- (id)valueOfLiteral:(ODataExpression *)literal typedBy:(OISTerm *)term ok:(BOOL *)ok
+{
+  NSString *element = term.kind == OISTermValue ? term.elementTypeName : nil;
+  id value = literal.value;
+  if (!element || !value || value == [NSNull null]) return [self valueOfLiteral:literal attribute:term.attribute ?: term.inner.attribute ok:ok];
+  // An element of a collection of values: typed as the collection says.
+  *ok = YES;
+  id typed = [self.mapper.values valueForJSON:value typeName:element];
+  if (typed && typed != [NSNull null]) return typed;
+  *ok = NO;
+  [self fail:400 message:[NSString stringWithFormat:@"%@ is not a value of %@", literal, element]];
+  return nil;
+}
+
 - (id)valueOfLiteral:(ODataExpression *)literal attribute:(NSAttributeDescription *)attribute ok:(BOOL *)ok
 {
   *ok = YES;
@@ -544,7 +632,7 @@ static BOOL OISIsIntegerType(NSAttributeType type)
 {
   if (t.kind == OISTermLiteral) {
     BOOL ok;
-    id value = [self valueOfLiteral:t.literal attribute:other.attribute ?: other.inner.attribute ok:&ok];
+    id value = [self valueOfLiteral:t.literal typedBy:other ok:&ok];
     if (ok && other.computed && [value isKindOfClass:[NSNumber class]]) value = OISPlainNumber(value);
     return ok ? [NSExpression expressionForConstantValue:value] : nil;
   }
@@ -611,6 +699,11 @@ static BOOL OISIsIntegerType(NSAttributeType type)
                                               usingIteratorVariable:element.variable
                                                           predicate:member];
         t.expression = [NSExpression expressionForFunction:@"count:" arguments:@[ members ]];
+        return t;
+      }
+      if (collection.elementTypeName) {
+        // Of values: counted here.
+        t.expression = [NSExpression expressionForFunction:@"count:" arguments:@[ [self pathExpression:collection] ]];
         return t;
       }
       t.variable = collection.variable;
@@ -686,9 +779,19 @@ static BOOL OISIsIntegerType(NSAttributeType type)
       ? ([self.mapper keyPathOfAttribute:(NSAttributeDescription *)property] ?: property.name) : property.name;
   t.keyPath = base.keyPath ? [NSString stringWithFormat:@"%@.%@", base.keyPath, name] : name;
   t.wireName = base.wireName ? [NSString stringWithFormat:@"%@/%@", base.wireName, e.name] : e.name;
-  if ([property isKindOfClass:[NSAttributeDescription class]]) {
+  NSAttributeDescription *held = [property isKindOfClass:[NSAttributeDescription class]] ? (NSAttributeDescription *)property : nil;
+  NSString *elements = held && [self.mapper.values edmTypeOfAttribute:held] == ODataEdmCollection
+      ? OISElementTypeName([self.mapper.values typeNameOfAttribute:held]) : nil;
+  if (elements) {
+    // A collection of values (Tags, a Collection(Edm.String)): an array in
+    // a Transformable, which any, all and $count read here, in memory.
+    t.kind = OISTermCollection;
+    t.elementTypeName = elements;
+    t.expression = [OISValuesExpression valuesOf:[self pathExpression:t]];
+    self.readsValues = YES;
+  } else if (held) {
     t.kind = OISTermValue;
-    t.attribute = (NSAttributeDescription *)property;
+    t.attribute = held;
     if (t.attribute.isOptional || base.keyPath) t.nullables = @[ [self pathExpression:t] ];
   } else {
     NSRelationshipDescription *relationship = (NSRelationshipDescription *)property;
@@ -964,7 +1067,7 @@ static BOOL OISIsIntegerType(NSAttributeType type)
       }
       OISTerm *t = [self term:e];
       if (!t) return nil;
-      if (t.kind == OISTermValue && t.attribute.attributeType == NSBooleanAttributeType) {
+      if (t.kind == OISTermValue && (t.attribute.attributeType == NSBooleanAttributeType || [t.elementTypeName isEqualToString:@"Edm.Boolean"])) {
         NSPredicate *p = OISCompare([self valueExpression:t typedBy:nil], NSEqualToPredicateOperatorType,
                                     [NSExpression expressionForConstantValue:@YES], 0);
         // Null where the value is.
@@ -1770,7 +1873,7 @@ static const NSUInteger OISMaxDateRanges = 200;
     // An integer property is no number with a fraction (comparison:).
     if (integers && OISFraction(value)) continue;
     BOOL ok;
-    id typed = [self valueOfLiteral:value attribute:l.attribute ok:&ok];
+    id typed = [self valueOfLiteral:value typedBy:l ok:&ok];
     if (!ok) return nil;
     [values addObject:typed ?: [NSNull null]];
   }
@@ -1865,6 +1968,12 @@ static const NSUInteger OISMaxDateRanges = 200;
   element.kind = OISTermEntity;
   element.variable = [NSString stringWithFormat:@"v%ld", (long)self.variables++];
   element.entity = collection.entity;
+  if (collection.elementTypeName) {
+    // A value, which may be null.
+    element.kind = OISTermValue;
+    element.elementTypeName = collection.elementTypeName;
+    element.nullables = @[ [self pathExpression:element] ];
+  }
   return element;
 }
 
@@ -2043,6 +2152,16 @@ static NSPredicate *OISSimplified(NSPredicate *p)
   build.computed = computed ?: @{};
   [build predicate:expression];
   return build.wanted.allValues;
+}
+
+- (BOOL)expressionIsForMemory:(ODataExpression *)expression entity:(NSEntityDescription *)entity
+                      aliases:(NSDictionary *)aliases computed:(NSDictionary *)computed
+{
+  OISPredicateBuild *build = [self buildForEntity:entity aliases:aliases];
+  build.wanted = [NSMutableDictionary dictionary];  // a date's span is not read to know
+  build.computed = computed ?: @{};
+  [build predicate:expression];  // a value's too: what is no condition is read as a term
+  return build.readsValues;
 }
 
 - (NSPredicate *)predicateForExpression:(ODataExpression *)expression

@@ -157,6 +157,45 @@ static id OISPairGET(ODataService *service, NSString *path)
   return [NSJSONSerialization JSONObjectWithData:exchange.data options:0 error:NULL];
 }
 
+// A request with a JSON body: the response's status.
+static NSInteger OISPairSend(ODataService *service, NSString *method, NSString *path, NSDictionary *body)
+{
+  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[@"http://example.test/odata/" stringByAppendingString:path]]];
+  request.HTTPMethod = method;
+  request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+  [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+  OISPairWaiter *waiter = [[OISPairWaiter alloc] init];
+  ODataExchange *exchange = [[ODataExchange alloc] initWithRequest:request target:waiter action:@selector(exchangeDidFinish:)];
+  [service startExchange:exchange];
+  if (![waiter waitForExchange]) return 0;
+  return ((NSHTTPURLResponse *)exchange.URLResponse).statusCode;
+}
+
+// Notes, each with its lists: Transformable attributes holding arrays,
+// their OData.type a Collection(...).
+static NSManagedObjectModel *OISPairNotesModel(void)
+{
+  NSEntityDescription *note = [[NSEntityDescription alloc] init];
+  note.name = @"Note";
+  note.managedObjectClassName = @"NSManagedObject";
+  note.userInfo = @{ @"OData.entitySet": @"Notes" };
+  NSAttributeDescription *identifier = OISPairAttribute(@"id", NSInteger32AttributeType);
+  identifier.userInfo = @{ @"OData.key": @"YES", @"OData.property": @"NoteID" };
+  NSMutableArray *properties = [NSMutableArray arrayWithObjects:identifier, OISPairAttribute(@"title", NSStringAttributeType), nil];
+  NSDictionary *lists = @{ @"tags": @"Collection(Edm.String)", @"scores": @"Collection(Edm.Int64)", @"ratios": @"Collection(Edm.Double)",
+                           @"flags": @"Collection(Edm.Boolean)", @"dates": @"Collection(Edm.DateTimeOffset)" };
+  for (NSString *name in [lists.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    NSAttributeDescription *list = OISPairAttribute(name, NSTransformableAttributeType);
+    list.valueTransformerName = @"NSSecureUnarchiveFromData";
+    list.userInfo = @{ @"OData.type": lists[name] };
+    [properties addObject:list];
+  }
+  note.properties = properties;
+  NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+  model.entities = @[ note ];
+  return model;
+}
+
 @interface ODataPredicatePairTests : XCTestCase
 @end
 
@@ -802,6 +841,62 @@ static id OISWithoutETags(id json)
     [NSPredicate predicateWithFormat:@"entity == %@ AND budget > 1000", manager],
     [NSPredicate predicateWithFormat:@"SUBQUERY(reports, $r, $r.entity == %@).@count > 0", manager],
   ] entity:@"Employee" contexts:[self staffs]];
+}
+
+// An attribute's collection of values (a Transformable holding an array),
+// in every store: written and read through the service as an array, and
+// asked with any, all and $count, which no store evaluates: each gives the
+// rows the rest of the filter allows, and the service the same answer
+// over all of them.
+- (void)testCollectionsOfValuesInEveryStore
+{
+  NSArray *rows = @[
+    @{ @"NoteID": @1, @"Title": @"one", @"Tags": @[ @"a", @"b" ], @"Scores": @[ @1, @2, @3 ], @"Ratios": @[ @0.5 ], @"Flags": @[ @YES ],
+       @"Dates": @[ @"2024-01-01T00:00:00Z" ] },
+    @{ @"NoteID": @2, @"Title": @"two", @"Tags": @[ @"b" ], @"Scores": @[ @10 ], @"Ratios": @[ @1.5, @2.5 ], @"Flags": @[ @NO, @NO ],
+       @"Dates": @[ @"2025-06-01T12:00:00Z", @"2026-01-01T00:00:00Z" ] },
+    @{ @"NoteID": @3, @"Title": @"three", @"Tags": @[], @"Scores": @[], @"Ratios": @[], @"Flags": @[], @"Dates": @[] },
+    @{ @"NoteID": @4, @"Title": @"four" },
+    @{ @"NoteID": @5, @"Title": @"five", @"Tags": @[ @"c", @"a" ], @"Scores": @[ @3, @30 ] },
+  ];
+  NSDictionary *expected = @{
+    @"Tags/any(t:t eq 'a')": @[ @1, @5 ],
+    @"Tags/any(t:t eq 'b') and Title ne 'two'": @[ @1 ],
+    @"not Tags/any()": @[ @3, @4 ],
+    @"Tags/all(t:t ne 'b')": @[ @3, @4, @5 ],
+    @"Tags/$count eq 2": @[ @1, @5 ],
+    @"Scores/any(s:s gt 5)": @[ @2, @5 ],
+    @"Scores/all(s:s lt 5)": @[ @1, @3, @4 ],
+    @"Ratios/any(r:r ge 2.5)": @[ @2 ],
+    @"Flags/any(f:f eq true)": @[ @1 ],
+    @"Dates/any(d:d gt 2025-01-01T00:00:00Z)": @[ @2 ],
+  };
+  for (NSString *storeType in [self storeTypes]) {
+    NSManagedObjectContext *context = [self contextForModel:OISPairNotesModel() storeType:storeType];
+    ODataService *service = [[ODataService alloc] initWithPersistentStoreCoordinator:context.persistentStoreCoordinator
+                                                                         serviceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
+    for (NSDictionary *row in rows) XCTAssertEqual(OISPairSend(service, @"POST", @"Notes", row), 201, @"%@: %@", storeType, row);
+    for (NSString *filter in expected) {
+      id got = OISPairGET(service, [NSString stringWithFormat:@"Notes?$filter=%@&$orderby=NoteID&$select=NoteID", filter]);
+      XCTAssertTrue([got isKindOfClass:[NSDictionary class]], @"%@: %@ answered %@", storeType, filter, got);
+      if (![got isKindOfClass:[NSDictionary class]]) continue;
+      XCTAssertEqualObjects([got[@"value"] valueForKey:@"NoteID"], expected[filter], @"%@: %@", storeType, filter);
+    }
+    // As they were written, from the store (not this context's objects).
+    id two = OISPairGET(service, @"Notes(2)");
+    XCTAssertTrue([two isKindOfClass:[NSDictionary class]], @"%@: %@", storeType, two);
+    if (![two isKindOfClass:[NSDictionary class]]) continue;
+    for (NSString *name in @[ @"Tags", @"Scores", @"Ratios", @"Flags", @"Dates" ]) {
+      XCTAssertEqualObjects(two[name], rows[1][name], @"%@: %@", storeType, name);
+    }
+    XCTAssertEqual(OISPairSend(service, @"PATCH", @"Notes(2)", (@{ @"Tags": @[ @"b", @"z" ], @"Scores": @[] })), 204, @"%@", storeType);
+    XCTAssertEqual(OISPairSend(service, @"PATCH", @"Notes(2)", (@{ @"Scores": @[ @"many" ] })), 400, @"%@", storeType);
+    id counted = OISPairGET(service, @"Notes?$filter=Tags/any(t:t eq 'z') or Scores/$count eq 0&$count=true&$top=1&$orderby=NoteID desc&$select=NoteID");
+    XCTAssertTrue([counted isKindOfClass:[NSDictionary class]], @"%@: %@", storeType, counted);
+    if (![counted isKindOfClass:[NSDictionary class]]) continue;
+    XCTAssertEqualObjects(counted[@"@odata.count"], @3, @"%@", storeType);
+    XCTAssertEqualObjects([counted[@"value"] valueForKey:@"NoteID"], (@[ @4 ]), @"%@", storeType);
+  }
 }
 
 @end

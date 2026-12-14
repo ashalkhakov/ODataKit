@@ -549,7 +549,7 @@ property of the service (0: none), so an in-process service has them as
 | URL length (`maxURLLength`) | 8192 characters | 414 |
 | `$expand` depth, `$levels` counted (`maxExpandDepth`); `$levels=max` is bounded by the service | 8 | 400 |
 | Requests in a `$batch` (`maxBatchRequests`) | 100 | 400 |
-| Rows worked on in memory: `$apply` beyond filters, `$orderby` by a computed value, a temporal action (`maxRowsInMemory`) | 10000 | 400: narrow it with `$filter` |
+| Rows worked on in memory: `$apply` beyond filters, `$orderby` by a computed value, a `$filter` inside a collection of values or by a dynamic property kept in the entity, a temporal action (`maxRowsInMemory`) | 10000 | 400: narrow it with `$filter` |
 | JSON body nesting, counted before it is parsed (`maxJSONDepth`) | 64 | 400 |
 | Nesting in `$filter`, `$search` and `$expand`: parentheses, `not`, minus | 100 | 400 |
 | Asynchronous requests kept (`maxAsyncRequests`) | 1000 | answered at once |
@@ -940,6 +940,9 @@ bounded by `replyTimeout`, so an application with long work raises it.
 
 A read of a whole set (or a cast of it), with or without `$filter`,
 `$search`, `$select` and `$expand`, but not `$top`, `$skip` or grouping,
+nor a `$filter` that is evaluated in memory (inside a collection of
+values, or by a dynamic property kept in the entity: a delta's rows are
+matched by the store),
 takes `Prefer: odata.track-changes` (Part 1 §11.3): the answer says
 `Preference-Applied`, and its last page has an `@odata.deltaLink`, the
 same request with a `$deltatoken`. The token is the handler's
@@ -1058,6 +1061,7 @@ The server uses the same annotations the client reads, and the same
 | `userInfo[@"OData.property"]` | override a wire name |
 | `userInfo[@"OData.key"]` | `Key` |
 | `NSRelationshipDescription` | `NavigationProperty` |
+| a Transformable attribute holding an `NSArray`, with `userInfo[@"OData.type"]` = `Collection(Edm.String)` (or of `Edm.Int64`, `Edm.Double`, `Edm.Boolean`, `Edm.DateTimeOffset`, any other primitive type, an enumeration or a complex type) | `Property` of that `Collection(…)` type |
 | `userInfo[@"OData.etag"]` on an integer attribute: incremented by each update | `@odata.etag`, and `Core.OptimisticConcurrency` in `$metadata` |
 | without one, a hash of the row's values | `@odata.etag` |
 
@@ -1174,6 +1178,55 @@ override the handler's methods and `storeFiltersDynamicProperties`:
 
 Core Data's composite attributes (Apple, macOS 14) hold only members the
 model declares, so they are no place for these.
+
+A **collection of values** is a Transformable attribute too: one that
+holds an `NSArray` and says its type in `userInfo[@"OData.type"]`,
+`Collection(Edm.String)` say (the client's generated models have the
+same). Its elements are what an attribute of the element type would
+hold: `NSString`, `NSNumber`, `NSDate`. Give it the
+`NSSecureUnarchiveFromData` transformer (`valueTransformerName`), as any
+Transformable; nothing else is needed, on Apple or FreeCoreData, in
+SQLite, PostgreSQL or MySQL.
+
+- `$metadata` declares it (`<Property Name="Tags"
+  Type="Collection(Edm.String)"/>`), and it is written as a JSON array
+  wherever the entity is: an entity, a set, `$select`, `$expand`, a
+  `$batch`, a delta. An attribute never given a value is the empty
+  collection, `[]`, since OData has no null collection; the property
+  alone (`Notes(1)/Tags`) is its values with their context URL.
+- `POST`, `PUT` and `PATCH` take an array, which replaces the whole
+  collection: there is no adding one element. Each element must be
+  written as a value of the element type is, and be one -- a string
+  among `Collection(Edm.Int64)`'s, or a date that is none, is `400`,
+  naming the property. `null` elements are kept. `null` for the whole
+  collection empties it.
+- `$filter` and `$orderby` ask inside it with `any`, `all` and `/$count`:
+  `Tags/any(t:t eq 'x')`, `Tags/any(t:startswith(t, 'ab'))`,
+  `Scores/all(s:s ge 3)`, `Tags/any()`, `Tags/$count gt 1`,
+  `$orderby=Scores/$count desc`. The lambda variable is the element,
+  typed by the element type, so a literal is read as one of that type and
+  `Scores/any(s:s eq 'x')` is `400`. Anything else that names the
+  collection (`Tags eq 'x'`) is `400`.
+
+**The caveat is the same as the bag's:** no store asks inside an
+archive, so a conjunct that asks inside a collection is evaluated here.
+The rest of the filter still goes to the store; the rows it leaves are
+read (`maxRowsInMemory` at most, then `400`, to be narrowed by the rest
+of the filter), filtered, ordered and paged in memory, and counted there
+(`$count=true`, `/$count`), so `$top`, `$skip`, next links and counts
+are those of the filtered rows. `$explain` shows it: the filter is an
+`Apply` over the store scan. Two things follow:
+
+- such a read is given no delta link (`Prefer: odata.track-changes` is
+  not applied), since a delta's rows are matched by the store; ask for
+  changes without that filter and filter what comes;
+- a path's `/$filter(…)` segment, whose rows a write may go on to change,
+  is the store's alone: one that asks inside a collection is `501`, and
+  says to ask it with `$filter`.
+
+For a set that grows, keep the values in rows of their own, related to
+the entity: a to-many relationship is filtered by the store
+(`Tags/any(t:t/Name eq 'x')`).
 
 Requests map onto fetch requests, the reverse of `ODataQueryBuilder`:
 
