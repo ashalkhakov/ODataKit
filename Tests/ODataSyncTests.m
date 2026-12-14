@@ -143,6 +143,29 @@
 }
 @end
 
+static NSAttributeDescription *OSTAttribute(NSString *name, NSAttributeType type, BOOL key);
+
+// Places, both ways, each where it is: a Transformable attribute holding
+// an ODataGeographyPoint.
+static NSManagedObjectModel *OSTPlacesModel(BOOL service)
+{
+  NSEntityDescription *place = [[NSEntityDescription alloc] init];
+  place.name = @"Place";
+  place.managedObjectClassName = @"NSManagedObject";
+  place.userInfo = @{ @"OData.entitySet": @"Places", ODataSyncDirectionKey: @"both", ODataSyncVersionsKey: @"versions",
+                      ODataSyncModifiedKey: @"modified" };
+  NSAttributeDescription *location = OSTAttribute(@"location", NSTransformableAttributeType, NO);
+  location.valueTransformerName = ODataGeographyPointTransformerName;
+  location.userInfo = @{ @"OData.type": @"Edm.GeographyPoint" };
+  place.properties = @[ OSTAttribute(@"id", NSUUIDAttributeType, YES), OSTAttribute(@"name", NSStringAttributeType, NO),
+                        OSTAttribute(@"versions", NSStringAttributeType, NO), OSTAttribute(@"modified", NSStringAttributeType, NO), location ];
+  NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+  model.entities = @[ place ];
+  if (service) [ODataSyncService addBookkeepingToModel:model configuration:nil];
+  else [ODataSyncEngine addBookkeepingToModel:model configuration:nil];
+  return model;
+}
+
 static NSAttributeDescription *OSTAttribute(NSString *name, NSAttributeType type, BOOL key)
 {
   NSAttributeDescription *attribute = [[NSAttributeDescription alloc] init];
@@ -1321,6 +1344,70 @@ static NSManagedObjectModel *OSTGroupsModel(BOOL bookkeeping)
   XCTAssertGreaterThan(_engine.lastResult.conflicts, 0u);
   XCTAssertEqualObjects([self values:@"title" of:@"Task" in:_server], (@[ @"Device's" ]));
   XCTAssertEqualObjects([self values:@"title" of:@"Task" in:_device], (@[ @"Device's" ]));
+}
+
+// A point goes up, comes down to another device, is moved there, taken
+// away, and changed at the service: an ODataGeographyPoint at every end.
+- (void)testGeographyPointsGoBothWays
+{
+  NSPersistentStoreCoordinator *server = [self coordinatorWithModel:OSTPlacesModel(YES)];
+  ODataService *service = [[ODataService alloc] initWithPersistentStoreCoordinator:server
+                                                                       serviceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
+  ODataSyncService *syncing = [[ODataSyncService alloc] initWithService:service];
+  XCTAssertNotNil(syncing);
+  NSMutableArray<ODataSyncEngine *> *engines = [NSMutableArray array];
+  NSMutableArray<NSPersistentStoreCoordinator *> *devices = [NSMutableArray array];
+  for (NSUInteger i = 0; i < 2; i++) {
+    NSPersistentStoreCoordinator *device = [self coordinatorWithModel:OSTPlacesModel(NO)];
+    ODataSyncEngine *engine = [[ODataSyncEngine alloc] initWithCoordinator:device];
+    ODataSyncRemote *remote = [ODataSyncRemote remoteWithServiceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
+    remote.transport = service;
+    [engine addRemote:remote];
+    [devices addObject:device];
+    [engines addObject:engine];
+  }
+  [self sync:engines[0]];
+  ODataGeographyPoint *seattle = [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321];
+  ODataGeographyPoint *portland = [ODataGeographyPoint pointWithLatitude:45.5152 longitude:-122.6784 altitude:@15];
+  [self in:devices[0] do:^(NSManagedObjectContext *context) {
+    NSManagedObject *place = [NSEntityDescription insertNewObjectForEntityForName:@"Place" inManagedObjectContext:context];
+    [place setValue:[NSUUID UUID] forKey:@"id"];
+    [place setValue:@"Office" forKey:@"name"];
+    [place setValue:seattle forKey:@"location"];
+  }];
+  [self sync:engines[0]];
+  XCTAssertEqual(engines[0].lastResult.uploaded, 1u, @"%@", engines[0].lastResult);
+  XCTAssertEqualObjects([self values:@"location" of:@"Place" in:server], (@[ seattle ]), @"went up, a point at the service");
+  [self sync:engines[1]];
+  XCTAssertEqualObjects([self values:@"location" of:@"Place" in:devices[1]], (@[ seattle ]), @"came down to another device");
+
+  // Moved there, with an altitude.
+  [self in:devices[1] do:^(NSManagedObjectContext *context) {
+    NSManagedObject *place = [[context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Place"] error:NULL] firstObject];
+    [place setValue:portland forKey:@"location"];
+  }];
+  [self sync:engines[1]];
+  XCTAssertEqual(engines[1].lastResult.uploaded, 1u, @"%@", engines[1].lastResult);
+  XCTAssertEqualObjects([self values:@"location" of:@"Place" in:server], (@[ portland ]));
+  [self sync:engines[0]];
+  XCTAssertEqualObjects([self values:@"location" of:@"Place" in:devices[0]], (@[ portland ]), @"and back to the first");
+  XCTAssertEqual(engines[0].lastResult.conflicts, 0u);
+
+  // Taken away on the first; then put back at the service: down in a delta.
+  [self in:devices[0] do:^(NSManagedObjectContext *context) {
+    NSManagedObject *place = [[context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Place"] error:NULL] firstObject];
+    [place setValue:nil forKey:@"location"];
+  }];
+  [self sync:engines[0]];
+  XCTAssertEqualObjects([self values:@"location" of:@"Place" in:server], (@[ [NSNull null] ]), @"no location at the service either");
+  [self in:server do:^(NSManagedObjectContext *context) {
+    NSManagedObject *place = [[context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Place"] error:NULL] firstObject];
+    [place setValue:seattle forKey:@"location"];
+  }];
+  [self sync:engines[0]];
+  XCTAssertEqualObjects([self values:@"location" of:@"Place" in:devices[0]], (@[ seattle ]));
+  [self sync:engines[0]];
+  XCTAssertEqual([engines[0] pendingChanges].count, 0u, @"what came down is not sent back: %@", [engines[0] pendingChanges]);
 }
 
 #pragma mark Conflicts

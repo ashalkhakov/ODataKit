@@ -362,6 +362,65 @@
   XCTAssertNotNil(error);
 }
 
+// geo.distance, of a point attribute and a point, in a comparison, in
+// arithmetic and as what a fetch is sorted by.
+- (void)testDistanceIsGeoDistance
+{
+  NSEntityDescription *place = [[NSEntityDescription alloc] init];
+  place.name = @"Place";
+  place.managedObjectClassName = @"NSManagedObject";
+  place.userInfo = @{ ODataUserInfoEntitySet: @"Places" };
+  NSMutableArray *properties = [NSMutableArray array];
+  NSDictionary *types = @{ @"id": @(NSInteger32AttributeType), @"name": @(NSStringAttributeType),
+                           @"location": @(NSTransformableAttributeType), @"home": @(NSTransformableAttributeType) };
+  for (NSString *name in [types.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    NSAttributeDescription *attribute = [[NSAttributeDescription alloc] init];
+    attribute.name = name;
+    attribute.attributeType = (NSAttributeType)[types[name] unsignedIntegerValue];
+    if (attribute.attributeType == NSTransformableAttributeType) {
+      attribute.valueTransformerName = ODataGeographyPointTransformerName;
+      attribute.userInfo = @{ ODataUserInfoType: @"Edm.GeographyPoint" };
+    }
+    if ([name isEqualToString:@"id"]) attribute.userInfo = @{ @"OData.key": @"YES" };
+    [properties addObject:attribute];
+  }
+  place.properties = properties;
+  NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+  model.entities = @[ place ];
+  ODataPredicateTranslator *translator = [[ODataPredicateTranslator alloc] initWithMapper:[[ODataPropertyMapper alloc] init] entity:place];
+
+  ODataGeographyPoint *seattle = [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321];
+  NSExpression *distance = [ODataGeoDistanceExpression expressionForDistanceFromKeyPath:@"location" toPoint:seattle];
+  NSString *written = @"geo.distance(Location, geography'SRID=4326;POINT(-122.3321 47.6062)')";
+  NSError *error = nil;
+  XCTAssertEqualObjects([translator translateExpression:distance error:&error], written, @"%@", error);
+
+  NSPredicate *near = [NSComparisonPredicate predicateWithLeftExpression:distance rightExpression:[NSExpression expressionForConstantValue:@5000]
+                                                                modifier:NSDirectPredicateModifier type:NSLessThanPredicateOperatorType options:0];
+  NSString *got = [translator translatePredicate:near error:&error];
+  XCTAssertEqualObjects(got, [written stringByAppendingString:@" lt 5000"], @"%@", error);
+  [self assertParses:got];
+  NSPredicate *named = [NSCompoundPredicate andPredicateWithSubpredicates:@[ near, [NSPredicate predicateWithFormat:@"name BEGINSWITH 'S'"] ]];
+  got = [translator translatePredicate:named error:&error];
+  XCTAssertEqualObjects(got, ([NSString stringWithFormat:@"%@ lt 5000 and startswith(Name, 'S')", written]), @"%@", error);
+  [self assertParses:got];
+
+  // Between two attributes; and in kilometres.
+  NSExpression *apart = [ODataGeoDistanceExpression expressionForDistanceFrom:[NSExpression expressionForKeyPath:@"location"]
+                                                                           to:[NSExpression expressionForKeyPath:@"home"]];
+  XCTAssertEqualObjects([translator translateExpression:apart error:&error], @"geo.distance(Location, Home)", @"%@", error);
+  NSExpression *kilometres = [NSExpression expressionForFunction:@"divide:by:" arguments:@[ distance, [NSExpression expressionForConstantValue:@1000] ]];
+  NSPredicate *far = [NSComparisonPredicate predicateWithLeftExpression:kilometres rightExpression:[NSExpression expressionForConstantValue:@100]
+                                                               modifier:NSDirectPredicateModifier type:NSGreaterThanPredicateOperatorType options:0];
+  got = [translator translatePredicate:far error:&error];
+  XCTAssertEqualObjects(got, ([NSString stringWithFormat:@"%@ div 1000 gt 100", written]), @"%@", error);
+  [self assertParses:got];
+
+  // A point compared: written as its literal.
+  got = [translator translatePredicate:[NSPredicate predicateWithFormat:@"location != nil"] error:&error];
+  XCTAssertEqualObjects(got, @"Location ne null", @"%@", error);
+}
+
 - (void)testUnknownNamesAreErrorsNotGuesses
 {
   NSError *error = nil;

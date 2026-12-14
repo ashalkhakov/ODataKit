@@ -1064,6 +1064,7 @@ The server uses the same annotations the client reads, and the same
 | a Transformable attribute holding an `NSArray`, with `userInfo[@"OData.type"]` = `Collection(Edm.String)` (or of `Edm.Int64`, `Edm.Double`, `Edm.Boolean`, `Edm.DateTimeOffset`, any other primitive type, an enumeration or a complex type) | `Property` of that `Collection(…)` type |
 | `userInfo[@"OData.etag"]` on an integer attribute: incremented by each update | `@odata.etag`, and `Core.OptimisticConcurrency` in `$metadata` |
 | without one, a hash of the row's values | `@odata.etag` |
+| a Transformable attribute holding an `ODataGeographyPoint`, with `userInfo[@"OData.type"]` = `Edm.GeographyPoint` and `valueTransformerName` = `ODataGeographyPointTransformerName` | `Property` of type `Edm.GeographyPoint` ([below](#geography-points)) |
 
 `$metadata` (CSDL XML) is generated from the model, not written by hand.
 
@@ -1379,6 +1380,7 @@ Only a few functions become an `NSExpression` the store evaluates:
 | `tolower(x)`, `toupper(x)` | `[c]` on the comparison, or a folded constant |
 | `now()` | The request's time, as a constant |
 | `matchesPattern(Name, 'a.c')` | `name MATCHES`, the pattern found anywhere, rewritten from ECMAScript's syntax into ICU's ([below](#patterns-ecmascript-and-icu)) |
+| `geo.distance(Location, geography'SRID=4326;POINT(-122.33 47.61)')` | An `ODataGeoDistanceExpression`, a number of metres, evaluated here and not by the store ([below](#distance)) |
 
 The rest have no `NSPredicate` equivalent, so they work only when compared
 with a literal, as the following sections show.
@@ -1488,6 +1490,41 @@ few values.
   test is `IN` those values' texts.
 - **Limit.** An enumeration with more than 16 flags is `501`.
 
+##### Distance
+
+`geo.distance(a, b)` is the length in metres of the great circle between
+two points, on a sphere of the Earth's mean radius (6 371 008.8 m; the
+altitude takes no part). Each argument is a property of type
+`Edm.GeographyPoint` or a point literal, `geography'SRID=4326;POINT(longitude latitude)'`, given as it
+is or by a parameter alias; anything else is `400`. It is a number: it is
+compared (`lt 5000`), takes part in arithmetic (`div 1000 gt 100`), is a
+`$compute`d value (`$compute=geo.distance(…) as Away`), and is what
+`$orderby` sorts by. Where either point is null the distance is null: no
+comparison but `eq null` holds, and it sorts first ascending. A point
+itself has no order and is compared only with null: `$orderby=Location`
+and `Location eq geography'…'` are `400`.
+
+A point is an archive in the store (a Transformable attribute, in
+SQLite, PostgreSQL and MySQL alike), so no store measures it: a conjunct
+that asks a distance is evaluated here. The rest of the filter still
+goes to the store; the rows it leaves are read (`maxRowsInMemory` at
+most, then `400`, to be narrowed by the rest of the filter: a bounding
+box on plain latitude and longitude attributes, say), measured, filtered,
+sorted and paged in memory, and counted there (`$count=true`, `/$count`),
+so `$top`, `$skip`, next links and counts are those of the rows the
+distance left. `$explain` shows it: the filter and the sort are an
+`Apply` over the store scan. Two things follow:
+
+- such a read is given no delta link (`Prefer: odata.track-changes` is
+  not applied), since a delta's rows are matched by the store; ask for
+  changes without that filter and measure what comes;
+- a path's `/$filter(…)` segment, whose rows a write may go on to change,
+  is the store's alone: one that asks a distance is `501`, and says to
+  ask it with `$filter`.
+
+`geo.length` and `geo.intersects` are parsed and answer `501`: lines and
+polygons are not mapped.
+
 #### No format strings
 
 **The builder never builds a predicate by formatting a string for
@@ -1590,6 +1627,41 @@ Literal and JSON values are written according to the attribute's
 The same applies to dates (`Edm.DateTimeOffset`, UTC, ISO 8601), decimals
 (`Edm.Decimal`, from `NSDecimalNumber` without going through `double`) and
 UUIDs (`Edm.Guid`).
+
+#### Geography points
+
+An `Edm.GeographyPoint` is a Transformable attribute whose
+`userInfo[@"OData.type"]` says so and which holds an
+`ODataGeographyPoint` (`<ODataKit/ODataGeographyPoint.h>`): a latitude
+and a longitude in degrees (WGS 84, SRID 4326) and an altitude in metres
+or none; a value, equal by its coordinates, `NSCopying` and
+`NSSecureCoding`. Its `valueTransformerName` is
+`ODataGeographyPointTransformerName` (`@"ODataGeographyPointTransformer"`),
+a transformer ODataKit registers when it loads: Apple's
+`NSSecureUnarchiveFromData` unarchives property-list classes only. The
+client's generated models (`ODataModelBuilder`, `ois-model`) have the
+same attribute, and `ODataSync` carries it both ways. Nothing else is
+needed, on Apple or FreeCoreData, in SQLite, PostgreSQL or MySQL.
+
+- `$metadata` declares it (`<Property Name="Location"
+  Type="Edm.GeographyPoint"/>`), and it is written as a GeoJSON Point
+  (JSON Format section 7.1) wherever the entity is, longitude first:
+  `{"type":"Point","coordinates":[-122.3321,47.6062]}`, with the altitude
+  as a third coordinate when there is one; no location is `null`. The
+  property alone (`Places(1)/Location`) is that object as `value`, with
+  its context URL, or `204` when it is null.
+- `POST`, `PUT` and `PATCH` take the same object, or `null`. A `crs`
+  member is read if it names EPSG:4326 and never written. Anything else
+  is `400`, naming the property: well-known text in a string, another
+  GeoJSON type, a longitude beyond 180 degrees or a latitude beyond 90,
+  another coordinate reference system.
+- In a URL a point is `geography'SRID=4326;POINT(-122.3321 47.6062)'`,
+  with an altitude as a third number; `-[ODataGeographyPoint URLLiteral]`
+  writes it. `$filter` and `$orderby` take it in `geo.distance`
+  ([above](#distance)).
+- A point inside a complex value (a member of type `Edm.GeographyPoint`
+  of a complex type) stays the GeoJSON dictionary it came as: a complex
+  value is a property list, which `NSSecureUnarchiveFromData` keeps.
 
 ## Errors
 

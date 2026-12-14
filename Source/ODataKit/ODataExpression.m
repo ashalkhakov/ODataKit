@@ -5,6 +5,7 @@
 #import "ODataLexer.h"
 #import "ODataError.h"
 #import "ODataApply.h"
+#import "ODataGeographyPoint.h"
 #import "OISNames.h"
 
 // The parser, below the tree.
@@ -251,6 +252,11 @@ static BOOL OISIsVariableName(NSString *name)
     e.literalType = boolean ? @"Edm.Boolean"
                   : [value isKindOfClass:[NSDecimalNumber class]] ? @"Edm.Decimal"
                   : (strcmp(type, @encode(double)) == 0 || strcmp(type, @encode(float)) == 0) ? @"Edm.Double" : @"Edm.Int64";
+  } else if ([value isKindOfClass:[ODataGeographyPoint class]]) {
+    // As any literal that is not a number or a string: its text.
+    e.value = [(ODataGeographyPoint *)value wellKnownText];
+    e.literalType = @"Edm.GeographyPoint";
+    e.raw = [(ODataGeographyPoint *)value URLLiteral];
   }
   return e;
 }
@@ -928,6 +934,10 @@ static const NSInteger OISMaxNesting = 100;
       if ([prefix hasPrefix:@"Edm."]) return [self literal:t.text type:prefix raw:raw];
       NSDictionary *prefixed = @{ @"duration": @"Edm.Duration", @"binary": @"Edm.Binary", @"X": @"Edm.Binary",
                                   @"geography": @"Edm.Geography", @"geometry": @"Edm.Geometry" };
+      // A point is the geography this kit has a value for.
+      if ([prefix isEqualToString:@"geography"] && [ODataGeographyPoint pointWithWellKnownText:t.text]) {
+        return [self literal:t.text type:@"Edm.GeographyPoint" raw:raw];
+      }
       return [self literal:t.text type:prefixed[prefix] ?: prefix raw:raw];
     }
     case OISTokenAlias: {
@@ -971,13 +981,15 @@ static const NSInteger OISMaxNesting = 100;
   return e ? [self parsePathAfter:e] : nil;
 }
 
-// name(...): a canonical function's arguments in order; a service's
-// function (a qualified name) by name, p=value.
+// name(...): a canonical function's arguments in order (the geo. ones
+// too: geo.distance, geo.length, geo.intersects); a service's function (a
+// qualified name) by name, p=value.
 - (ODataExpression *)parseCallNamed:(NSString *)name
 {
   [self advance];  // (
   NSError *error = nil;
-  if ([name rangeOfString:@"."].location != NSNotFound) {
+  BOOL canonical = [@[ @"geo.distance", @"geo.length", @"geo.intersects" ] containsObject:name];
+  if (!canonical && [name rangeOfString:@"."].location != NSNotFound) {
     NSMutableDictionary *named = [NSMutableDictionary dictionary];
     if (![self accept:OISTokenRParen]) {
       while (YES) {

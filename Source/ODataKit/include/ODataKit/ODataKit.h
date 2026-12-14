@@ -15,6 +15,7 @@
 #import "ODataError.h"
 #import "ODataSchema.h"
 #import "ODataValue.h"
+#import "ODataGeographyPoint.h"
 #import "ODataPropertyMapper.h"
 #import "ODataExpression.h"
 #import "ODataPredicateBuilder.h"

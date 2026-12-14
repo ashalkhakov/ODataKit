@@ -24,6 +24,7 @@ the client reads back.
 | Binary attribute with `OData.stream` | `Edm.Stream` property | Read and written at its own URL, never in a body |
 | Binary attribute named by the entity's `OData.mediaStream` | Media entity (`HasStream`), at `$value` | |
 | Entity with `OData.periodStart`/`periodEnd` | Timeline entity set (`Temporal.TimelineVisible`) | Each row is a time slice of an object |
+| Transformable attribute with `OData.type` `Edm.GeographyPoint` | A geography point, a GeoJSON Point in a body | An `ODataGeographyPoint` (latitude, longitude, altitude or none), kept through `ODataGeographyPointTransformer`; `geo.distance` filters and sorts by it |
 | Transient attribute | Not served | |
 
 ### Attribute types
@@ -43,8 +44,11 @@ the client reads back.
 | Transformable | via `OData.type` | complex types, collections |
 
 `OData.type` on an attribute overrides the type the server writes; an
-`Edm.Date` on a Date attribute is the common case. Geography and geometry
-types are not mapped.
+`Edm.Date` on a Date attribute is the common case. Of the geography and
+geometry types, `Edm.GeographyPoint` is mapped: a Transformable attribute
+holding an `ODataGeographyPoint`
+(`<ODataKit/ODataGeographyPoint.h>`), with `valueTransformerName`
+`ODataGeographyPointTransformerName`. The others are not.
 
 ### `userInfo` keys
 
@@ -67,7 +71,7 @@ types are not mapped.
 | `OData.periodStart`, `OData.periodEnd` | entity | The period's Date attributes (no end, or 9999-12-31, means open) |
 | `OData.objectKey` | entity | The attributes that say which object a time slice belongs to |
 | `OData.closedClosedPeriods` | entity | `YES`: the period's end is its last day (`Edm.Date` only) |
-| `OData.unmapped` | entity | Written by `ois-model`: what could not be mapped (spatial types) |
+| `OData.unmapped` | entity | Written by `ois-model`: what could not be mapped (spatial types other than `Edm.GeographyPoint`) |
 | `OData.dynamicProperties` | Transformable attribute | `YES`: the property bag of an open type's dynamic properties |
 | `OData.served` | attribute, relationship | `NO`: not served, nor sent by a client; the application's own |
 | `OData.keyPath` | transient attribute | a key path from the row (`processInstance.businessKey`): served as the row's own property, read only (`Core.Computed`), its value the key path's, filtered and sorted by as the store reaches it; nothing stored, nothing to migrate |
@@ -128,6 +132,7 @@ precedence needs them: `UnitPrice gt 20 and Discontinued eq false`.
 | `+ - * / %` | `add`, `sub`, `mul`, `div`, `mod` |
 | `entity == %@` | `isof(NS.Employee)` (and `not isof` for its sub-entities) |
 | `ODataFunctionExpression` | Any OData function: `year(Hired)`, a bound function… |
+| `ODataGeoDistanceExpression` (from a key path to an `ODataGeographyPoint`) | `geo.distance(Location, geography'SRID=4326;POINT(-122.33 47.61)')`: metres, in a predicate or an `ODataSortDescriptor` |
 | `[d]` (diacritic-insensitive) | **Refused**: OData has no such comparison |
 
 A predicate the translator cannot write is an error. It is never quietly
@@ -198,6 +203,7 @@ it on the store.
 | `$orderby` on a `$compute`d name that stands for a path | **Store** | That path's key path |
 | `$orderby` on any other `$compute`d value | Memory | The fetch is sorted, skipped and limited in memory, bounded by `maxRowsInMemory`: Core Data sorts by key paths only |
 | `$compute` values | Memory | Evaluated per row as it is written |
+| `geo.distance(Location, geography'…')` in `$filter` or `$orderby` | Memory | A point is an archive in every store, and no store measures a great circle. The rest of the filter goes to the store; the rows it leaves (`maxRowsInMemory` at most) are measured, filtered, sorted, counted and paged here |
 | First-level `$expand` | **Store** | `relationshipKeyPathsForPrefetching` on the fetch |
 | `$expand` of a to-many relationship, with its own `$filter`, `$search` and `$orderby` | **Store** | For every parent on the page at once, filtered and sorted there, then split among the parents: a one-to-many in one fetch (`inverse IN parents`); a many-to-many, or one with no inverse, in two (the parents with the relationship prefetched, then `SELF IN` their related rows). Nested expansions and `$levels` likewise, per level |
 | Its `$top`, `$skip` and `$count`, per parent; an expansion with its own `$compute`; a page whose many-to-many members are more than 500 | Memory | Over each parent's members |
@@ -277,6 +283,7 @@ The regular expressions above are sketches; the builder makes them as trees
 |---|---|
 | `$orderby` by a computed value beyond a path | Core Data sorts a fetch by key paths only: an `NSSortDescriptor` has no expression, and a fetch is not sorted by an `NSExpressionDescription` |
 | `sum` and `average` of decimals, `min` and `max` of strings, `countdistinct` | SQLite sums decimals as doubles, and SQL orders strings by collation rather than as `NSString` does; Core Data has no count of distinct values |
+| `geo.distance` | A point is kept as an archive (a Transformable attribute), in every store alike; Core Data has no spatial index or function |
 | An expanded to-many's `$top` and `$skip` | Per parent: one fetch for every parent cannot page each one |
 | A `$filter` (or `$orderby`) that asks inside a collection of values: `Tags/any(t:t eq 'x')`, `Tags/all(…)`, `Tags/$count` | The collection is a Transformable attribute, an archive in every store (Apple's and FreeCoreData's SQLite, PostgreSQL and MySQL alike): there is no column to ask. The rest of the filter goes to the store; the rows it leaves are read (`maxRowsInMemory` at most), filtered, ordered, counted and paged here |
 | `$apply` after the first grouping, and `compute` and the top and bottom kin | Over grouped rows, which are the service's, not the store's |

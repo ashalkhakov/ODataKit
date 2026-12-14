@@ -176,6 +176,23 @@ as the store reads attributes. `-invokeWithTarget:action:` calls without
 waiting. A function can also be filtered and sorted by
 (`ODataFunctionExpression`, `ODataSortDescriptor`).
 
+A property of type `Edm.GeographyPoint` is an `ODataGeographyPoint`
+(latitude, longitude, an altitude or none). How far it is from a point is
+an `ODataGeoDistanceExpression`, in metres, written as `geo.distance`:
+
+```objc
+ODataGeographyPoint *here = [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321];
+NSExpression *away = [ODataGeoDistanceExpression expressionForDistanceFromKeyPath:@"location" toPoint:here];
+fetch.predicate = [NSComparisonPredicate predicateWithLeftExpression:away
+                                                     rightExpression:[NSExpression expressionForConstantValue:@5000]
+                                                            modifier:NSDirectPredicateModifier
+                                                                type:NSLessThanPredicateOperatorType
+                                                             options:0];
+fetch.sortDescriptors = @[ [ODataSortDescriptor sortDescriptorWithExpression:away ascending:YES] ];
+// $filter=geo.distance(Location, geography'SRID=4326;POINT(-122.3321 47.6062)') lt 5000
+// $orderby=geo.distance(Location, geography'SRID=4326;POINT(-122.3321 47.6062)')
+```
+
 `ois-model --classes DIR` writes classes for the entities, with the operations
 as methods:
 

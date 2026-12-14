@@ -17,6 +17,11 @@
 // primitive ones. Members hold what an attribute of their type would: an
 // NSDate for an Edm.Date, an NSDecimalNumber for an Edm.Decimal, an
 // enumeration's member names; null stays NSNull.
+//
+// A point on the Earth (Edm.GeographyPoint) is a Transformable attribute
+// too, holding an ODataGeographyPoint (ODataGeographyPoint.h), with
+// ODataGeographyPointTransformer for its value transformer: a GeoJSON
+// Point in a payload, geography'SRID=4326;POINT(lon lat)' in a URL.
 
 #pragma once
 #import "OISCoreData.h"
@@ -50,8 +55,10 @@ typedef NS_ENUM(NSInteger, ODataEdmType) {
                            // attribute, member values on an integer one
   ODataEdmComplex,         // a schema complex type: an NSDictionary
   ODataEdmCollection,      // Collection(...): an NSArray
-  ODataEdmJSON             // Org.OData.JSON.V1.JSON or Edm.Untyped: any JSON value, kept as it is
+  ODataEdmJSON,            // Org.OData.JSON.V1.JSON or Edm.Untyped: any JSON value, kept as it is
                            // (a Transformable attribute) or as its text (a String one)
+  ODataEdmGeographyPoint   // Edm.GeographyPoint: an ODataGeographyPoint (a Transformable attribute
+                           // with ODataGeographyPointTransformer), a GeoJSON Point in JSON
 };
 
 @interface ODataValueCoder : NSObject

@@ -142,6 +142,25 @@ static NSManagedObjectModel *OISMakeStaffModel(void)
 }
 @end
 
+// Places, each where it is: a Transformable attribute holding an
+// ODataGeographyPoint, kept through its own transformer.
+static NSManagedObjectModel *OISPairPlacesModel(void)
+{
+  NSEntityDescription *place = [[NSEntityDescription alloc] init];
+  place.name = @"Place";
+  place.managedObjectClassName = @"NSManagedObject";
+  place.userInfo = @{ ODataUserInfoEntitySet: @"Places" };
+  NSAttributeDescription *identifier = OISPairAttribute(@"id", NSInteger32AttributeType);
+  identifier.userInfo = @{ @"OData.property": @"PlaceID", @"OData.key": @"YES" };
+  NSAttributeDescription *location = OISPairAttribute(@"location", NSTransformableAttributeType);
+  location.valueTransformerName = ODataGeographyPointTransformerName;
+  location.userInfo = @{ ODataUserInfoType: @"Edm.GeographyPoint" };
+  place.properties = @[ identifier, OISPairAttribute(@"name", NSStringAttributeType), location ];
+  NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+  model.entities = @[ place ];
+  return model;
+}
+
 // A GET of a service over a context's store: the response's JSON, or its
 // status when it is not 200.
 static id OISPairGET(ODataService *service, NSString *path)
@@ -482,6 +501,51 @@ static NSManagedObjectModel *OISPairNotesModel(void)
 }
 
 #pragma mark Cases
+
+// Points kept by every store and read back whole; geo.distance filters and
+// orders the same over each, since it is measured here.
+- (void)testGeographyPointsInEveryStore
+{
+  NSString *seattle = @"geography'SRID=4326;POINT(-122.3321 47.6062)'";
+  NSDictionary *expected = @{
+    @"$filter=geo.distance(Location, %@) lt 200000&$orderby=PlaceID": @[ @1, @3 ],
+    @"$filter=geo.distance(Location, %@) gt 200000 and Name ne 'Sydney'&$orderby=PlaceID": @[ @2 ],
+    @"$filter=geo.distance(Location, %@) eq null": @[ @4 ],
+    @"$filter=Location ne null&$orderby=geo.distance(Location, %@) desc": @[ @5, @2, @3, @1 ],
+    @"$orderby=geo.distance(Location, %@)&$top=3": @[ @4, @1, @3 ],
+  };
+  for (NSString *storeType in [self storeTypes]) {
+    NSManagedObjectContext *context = [self contextForModel:OISPairPlacesModel() storeType:storeType];
+    ODataGeographyPoint *portland = [ODataGeographyPoint pointWithLatitude:45.5152 longitude:-122.6784 altitude:@15];
+    [self insert:@"Place" into:context values:@{ @"id": @1, @"name": @"Seattle", @"location": [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321] }];
+    [self insert:@"Place" into:context values:@{ @"id": @2, @"name": @"Portland", @"location": portland }];
+    [self insert:@"Place" into:context values:@{ @"id": @3, @"name": @"Vancouver", @"location": [ODataGeographyPoint pointWithLatitude:49.2827 longitude:-123.1207] }];
+    [self insert:@"Place" into:context values:@{ @"id": @4, @"name": @"Nowhere" }];
+    [self insert:@"Place" into:context values:@{ @"id": @5, @"name": @"Sydney", @"location": [ODataGeographyPoint pointWithLatitude:-33.8688 longitude:151.2093] }];
+    NSError *error = nil;
+    XCTAssertTrue([context save:&error], @"%@: %@", storeType, error);
+    [context reset];
+    // From the store, not this context's objects.
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Place"];
+    fetch.predicate = [NSPredicate predicateWithFormat:@"id == 2"];
+    XCTAssertEqualObjects([[[context executeFetchRequest:fetch error:&error] firstObject] valueForKey:@"location"], portland, @"%@: %@", storeType, error);
+    [context reset];
+
+    ODataService *service = [[ODataService alloc] initWithPersistentStoreCoordinator:context.persistentStoreCoordinator
+                                                                         serviceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
+    id two = OISPairGET(service, @"Places(2)");
+    XCTAssertTrue([two isKindOfClass:[NSDictionary class]], @"%@: %@", storeType, two);
+    if (![two isKindOfClass:[NSDictionary class]]) continue;
+    XCTAssertEqualObjects(two[@"Location"], (@{ @"type": @"Point", @"coordinates": @[ @(-122.6784), @45.5152, @15 ] }), @"%@", storeType);
+    for (NSString *format in expected) {
+      NSString *query = [format stringByReplacingOccurrencesOfString:@"%@" withString:seattle];
+      id got = OISPairGET(service, [NSString stringWithFormat:@"Places?%@&$select=PlaceID", query]);
+      XCTAssertTrue([got isKindOfClass:[NSDictionary class]], @"%@: %@ answered %@", storeType, query, got);
+      if (![got isKindOfClass:[NSDictionary class]]) continue;
+      XCTAssertEqualObjects([got[@"value"] valueForKey:@"PlaceID"], expected[format], @"%@: %@", storeType, query);
+    }
+  }
+}
 
 - (void)testWhatTheClientWrites
 {

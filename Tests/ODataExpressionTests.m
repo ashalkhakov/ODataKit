@@ -409,6 +409,49 @@
   [self assertText:@"Name eq @name" reads:@"Name eq @name"];
 }
 
+// geo.distance takes its arguments in order, as the canonical function it
+// is, though its name has a dot; a point is a literal of a type of its own.
+- (void)testGeographyPointsAndDistance
+{
+  NSError *error = nil;
+  NSString *text = @"geo.distance(Location, geography'SRID=4326;POINT(-122.3321 47.6062)') lt 5000";
+  ODataExpression *e = [ODataExpression expressionWithString:text error:&error];
+  XCTAssertNotNil(e, @"%@", error);
+  XCTAssertEqualObjects(e.description, text);
+  ODataExpression *call = e.left;
+  XCTAssertEqual(call.kind, ODataExpressionCall);
+  XCTAssertEqualObjects(call.name, @"geo.distance");
+  XCTAssertEqual(call.arguments.count, 2u);
+  XCTAssertNil(call.namedArguments);
+  XCTAssertEqualObjects(call.arguments[0].description, @"Location");
+  ODataExpression *point = call.arguments[1];
+  XCTAssertEqual(point.kind, ODataExpressionLiteral);
+  XCTAssertEqualObjects(point.literalType, @"Edm.GeographyPoint");
+  XCTAssertEqualObjects(point.value, @"SRID=4326;POINT(-122.3321 47.6062)");
+  XCTAssertEqualObjects([ODataGeographyPoint pointWithWellKnownText:point.value], [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321]);
+  // Any other geography is still a literal, of no type this kit has a value for.
+  ODataExpression *line = [ODataExpression expressionWithString:@"geography'SRID=4326;LINESTRING(1 2, 3 4)'" error:&error];
+  XCTAssertEqualObjects(line.literalType, @"Edm.Geography");
+
+  // Built: the function by its name, the point by its value.
+  ODataGeographyPoint *seattle = [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321];
+  ODataExpression *built = [ODataExpression call:@"geo.distance"
+                                       arguments:@[ [ODataExpression member:@"Location" of:nil error:&error], [ODataExpression literalWithValue:seattle] ]
+                                           error:&error];
+  XCTAssertEqualObjects(built.description, @"geo.distance(Location, geography'SRID=4326;POINT(-122.3321 47.6062)')", @"%@", error);
+  XCTAssertEqualObjects([ODataExpression literalWithValue:seattle].literalType, @"Edm.GeographyPoint");
+  XCTAssertEqualObjects([ODataExpression expressionWithString:built.description error:&error].description, built.description, @"%@", error);
+
+  // In $orderby, the comma inside the call is the call's.
+  ODataQueryOptions *options = [ODataQueryOptions optionsWithQuery:(@{ @"$orderby": @"geo.distance(Location, geography'SRID=4326;POINT(-122.3321 47.6062)') desc,Name" })
+                                                             error:&error];
+  XCTAssertEqual(options.orderBy.count, 2u, @"%@", error);
+  XCTAssertTrue(options.orderBy.firstObject.descending);
+  XCTAssertEqualObjects(options.orderBy.firstObject.expression.description, built.description);
+  // A service's own function still takes its arguments by name.
+  XCTAssertNotNil([ODataExpression expressionWithString:@"NS.Near(at=geography'SRID=4326;POINT(1 2)') eq true" error:&error], @"%@", error);
+}
+
 - (void)testSyntaxErrorsSayWhere
 {
   for (NSString *bad in @[ @"UnitPrice gt", @"Name eq 'x')", @"(A eq 1", @"Products/any(x0 x0 eq 1)", @"A eq eq 1", @"Zoo.F(1)" ]) {

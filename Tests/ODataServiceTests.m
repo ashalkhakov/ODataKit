@@ -4826,6 +4826,312 @@ static void OISSeedNotes(NSManagedObjectContext *context)
   XCTAssertEqualObjects(([self send:@"GET" path:@"Products(1)/UnitPrice" headers:@{ @"Authorization": @"Token bob" } body:nil].json[@"value"]), @20);
 }
 
+#pragma mark Geography points
+
+// Places, each where it is: a Transformable attribute holding an
+// ODataGeographyPoint. Portland has an altitude; Nowhere has no location.
+static NSManagedObjectModel *OISPlacesModel(void)
+{
+  NSEntityDescription *place = [[NSEntityDescription alloc] init];
+  place.name = @"Place";
+  place.managedObjectClassName = @"NSManagedObject";
+  place.userInfo = @{ @"OData.entitySet": @"Places" };
+  NSAttributeDescription *identifier = OISSwatchAttribute(@"id", NSInteger32AttributeType, nil);
+  identifier.userInfo = @{ @"OData.property": @"PlaceID", @"OData.key": @"YES" };
+  identifier.preservesValueInHistoryOnDeletion = YES;
+  NSAttributeDescription *location = OISSwatchAttribute(@"location", NSTransformableAttributeType, @"Edm.GeographyPoint");
+  location.valueTransformerName = ODataGeographyPointTransformerName;
+  NSAttributeDescription *home = OISSwatchAttribute(@"home", NSTransformableAttributeType, @"Edm.GeographyPoint");
+  home.valueTransformerName = ODataGeographyPointTransformerName;
+  place.properties = @[ identifier, OISSwatchAttribute(@"name", NSStringAttributeType, nil), location, home ];
+  NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+  model.entities = @[ place ];
+  return model;
+}
+
+static NSString * const OISSeattle = @"geography'SRID=4326;POINT(-122.3321 47.6062)'";
+
+// From Seattle: Vancouver 195 km, Portland 234 km, Sydney 12 470 km.
+static void OISSeedPlaces(NSManagedObjectContext *context)
+{
+  ODataGeographyPoint *seattle = [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321];
+  NSArray *rows = @[
+    @{ @"id": @1, @"name": @"Seattle", @"location": seattle },
+    @{ @"id": @2, @"name": @"Portland", @"location": [ODataGeographyPoint pointWithLatitude:45.5152 longitude:-122.6784 altitude:@15], @"home": seattle },
+    @{ @"id": @3, @"name": @"Vancouver", @"location": [ODataGeographyPoint pointWithLatitude:49.2827 longitude:-123.1207], @"home": seattle },
+    @{ @"id": @4, @"name": @"Nowhere" },
+    @{ @"id": @5, @"name": @"Sydney", @"location": [ODataGeographyPoint pointWithLatitude:-33.8688 longitude:151.2093] },
+  ];
+  for (NSDictionary *row in rows) {
+    NSManagedObject *place = [NSEntityDescription insertNewObjectForEntityForName:@"Place" inManagedObjectContext:context];
+    for (NSString *key in row) [place setValue:row[key] forKey:key];
+  }
+}
+
+- (void)servePlacesInStoreOfType:(NSString *)storeType options:(NSDictionary *)options
+{
+  _coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:OISPlacesModel()];
+  NSURL *url = nil;
+  if (![storeType isEqualToString:NSInMemoryStoreType]) {
+    url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[[NSProcessInfo processInfo] globallyUniqueString]]];
+    [_storeFiles addObject:url];
+  }
+  NSError *error = nil;
+  XCTAssertNotNil([_coordinator addPersistentStoreWithType:storeType configuration:nil URL:url options:options error:&error], @"%@", error);
+  NSManagedObjectContext *context = [[NSManagedObjectContext alloc] init];
+  context.persistentStoreCoordinator = _coordinator;
+  OISSeedPlaces(context);
+  XCTAssertTrue([context save:&error], @"%@", error);
+  _service = [[ODataService alloc] initWithPersistentStoreCoordinator:_coordinator serviceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
+}
+
+- (NSArray *)placeIDsAt:(NSString *)path
+{
+  OISServiceResponse *response = [self get:path];
+  XCTAssertEqual(response.status, 200, @"%@: %@", path, response.text);
+  return [response.json[@"value"] valueForKey:@"PlaceID"];
+}
+
+// A point is a GeoJSON Point in a payload (JSON Format section 7.1), an
+// Edm.GeographyPoint in $metadata, and an ODataGeographyPoint in the store.
+- (void)testGeographyPointsAreReadAndWritten
+{
+  for (NSString *storeType in @[ NSInMemoryStoreType, NSSQLiteStoreType ]) {
+    [self servePlacesInStoreOfType:storeType options:nil];
+    NSString *metadata = [self get:@"$metadata"].text;
+    XCTAssertTrue([metadata containsString:@"<Property Name=\"Location\" Type=\"Edm.GeographyPoint\""], @"%@", metadata);
+
+    NSDictionary *portland = [self get:@"Places(2)"].json;
+    XCTAssertEqualObjects(portland[@"Location"], (@{ @"type": @"Point", @"coordinates": @[ @(-122.6784), @45.5152, @15 ] }), @"%@", storeType);
+    XCTAssertEqualObjects(portland[@"Home"], (@{ @"type": @"Point", @"coordinates": @[ @(-122.3321), @47.6062 ] }), @"longitude first");
+    XCTAssertEqualObjects([self get:@"Places(4)"].json[@"Location"], [NSNull null], @"no location is null");
+    NSArray *selected = [self get:@"Places?$select=Location&$orderby=PlaceID&$top=2"].json[@"value"];
+    XCTAssertEqualObjects([selected valueForKeyPath:@"Location.coordinates"], (@[ @[ @(-122.3321), @47.6062 ], @[ @(-122.6784), @45.5152, @15 ] ]));
+    OISServiceResponse *alone = [self get:@"Places(1)/Location"];
+    XCTAssertEqual(alone.status, 200, @"%@", alone.text);
+    XCTAssertEqualObjects(alone.json[@"value"], (@{ @"type": @"Point", @"coordinates": @[ @(-122.3321), @47.6062 ] }), @"%@", alone.text);
+    XCTAssertEqualObjects(alone.json[@"@odata.context"], @"http://example.test/odata/$metadata#Places(1)/Location");
+    XCTAssertEqual([self get:@"Places(4)/Location"].status, 204, @"null: no content");
+
+    // Written: POST, PATCH, to null and back; what is stored is a point.
+    NSDictionary *paris = @{ @"type": @"Point", @"coordinates": @[ @2.3522, @48.8566 ] };
+    OISServiceResponse *made = [self send:@"POST" path:@"Places" headers:nil body:(@{ @"PlaceID": @6, @"Name": @"Paris", @"Location": paris })];
+    XCTAssertEqual(made.status, 201, @"%@: %@", storeType, made.text);
+    XCTAssertEqualObjects(made.json[@"Location"], paris);
+    XCTAssertEqualObjects([self get:@"Places(6)"].json[@"Location"], paris);
+    NSManagedObjectContext *context = [[NSManagedObjectContext alloc] init];
+    context.persistentStoreCoordinator = _coordinator;
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Place"];
+    fetch.predicate = [NSPredicate predicateWithFormat:@"id == 6"];
+    id stored = [[[context executeFetchRequest:fetch error:NULL] firstObject] valueForKey:@"location"];
+    XCTAssertEqualObjects(stored, [ODataGeographyPoint pointWithLatitude:48.8566 longitude:2.3522], @"%@", storeType);
+    NSDictionary *high = @{ @"type": @"Point", @"coordinates": @[ @2.2945, @48.8584, @330 ],
+                            @"crs": @{ @"type": @"name", @"properties": @{ @"name": @"EPSG:4326" } } };
+    XCTAssertEqual([self send:@"PATCH" path:@"Places(6)" headers:nil body:(@{ @"Location": high })].status, 204);
+    XCTAssertEqualObjects([self get:@"Places(6)"].json[@"Location"], (@{ @"type": @"Point", @"coordinates": @[ @2.2945, @48.8584, @330 ] }));
+    XCTAssertEqual([self send:@"PATCH" path:@"Places(6)" headers:nil body:(@{ @"Location": [NSNull null] })].status, 204);
+    XCTAssertEqualObjects([self get:@"Places(6)"].json[@"Location"], [NSNull null]);
+    XCTAssertEqual([self send:@"PATCH" path:@"Places(6)" headers:nil body:(@{ @"Location": paris, @"Home": paris })].status, 204);
+
+    // What is no point: 400, and nothing written.
+    NSArray *none = @[ @"POINT(2.3522 48.8566)", @7, @[ @2.3522, @48.8566 ], @{ @"type": @"Point", @"coordinates": @[ @200, @10 ] },
+                       @{ @"type": @"Point", @"coordinates": @[ @10, @95 ] }, @{ @"type": @"Point", @"coordinates": @[ @"2", @"48" ] },
+                       @{ @"type": @"LineString", @"coordinates": @[ @[ @1, @2 ], @[ @3, @4 ] ] },
+                       @{ @"type": @"Point", @"coordinates": @[ @1, @2 ], @"crs": @{ @"type": @"name", @"properties": @{ @"name": @"EPSG:3857" } } } ];
+    for (id value in none) {
+      OISServiceResponse *refused = [self send:@"PATCH" path:@"Places(6)" headers:nil body:(@{ @"Location": value })];
+      XCTAssertEqual(refused.status, 400, @"%@: %@", value, refused.text);
+    }
+    XCTAssertEqualObjects([self get:@"Places(6)"].json[@"Location"], paris, @"%@", storeType);
+    XCTAssertEqual([self send:@"DELETE" path:@"Places(6)" headers:nil body:nil].status, 204);
+  }
+}
+
+// geo.distance in $filter and $orderby: the great circle in metres,
+// measured here over the rows the rest of the request leaves.
+- (void)testFilteringAndOrderingByDistance
+{
+  NSString *distance = [NSString stringWithFormat:@"geo.distance(Location, %@)", OISSeattle];
+  for (NSString *storeType in @[ NSInMemoryStoreType, NSSQLiteStoreType ]) {
+    [self servePlacesInStoreOfType:storeType options:nil];
+    NSDictionary *expected = @{
+      @"%@ lt 1000": @[ @1 ],
+      @"%@ lt 200000": @[ @1, @3 ],
+      @"%@ le 234011": @[ @1, @2, @3 ],
+      @"%@ gt 200000": @[ @2, @5 ],
+      @"%@ gt 1000000": @[ @5 ],
+      @"%@ ge 0": @[ @1, @2, @3, @5 ],
+      // lt of null is false (URL conventions 5.1.1.1.5), so its not is true.
+      @"not (%@ lt 200000)": @[ @2, @4, @5 ],
+      @"%@ lt 300000 and Name ne 'Seattle'": @[ @2, @3 ],
+      @"%@ lt 300000 and PlaceID gt 2": @[ @3 ],
+      @"%@ lt 1000 or Name eq 'Nowhere'": @[ @1, @4 ],
+      @"%@ div 1000 gt 12000": @[ @5 ],
+      @"%@ eq null": @[ @4 ],
+    };
+    for (NSString *format in expected) {
+      NSString *filter = [format stringByReplacingOccurrencesOfString:@"%@" withString:distance];
+      XCTAssertEqualObjects(([self placeIDsAt:[NSString stringWithFormat:@"Places?$filter=%@&$select=PlaceID&$orderby=PlaceID", filter]]),
+                            expected[format], @"%@: %@", storeType, filter);
+    }
+    // Either way round, between two attributes, and from a point given by alias.
+    NSString *swapped = [NSString stringWithFormat:@"Places?$filter=geo.distance(%@, Location) lt 200000&$orderby=PlaceID", OISSeattle];
+    XCTAssertEqualObjects([self placeIDsAt:swapped], (@[ @1, @3 ]));
+    XCTAssertEqualObjects([self placeIDsAt:@"Places?$filter=geo.distance(Location, Home) lt 200000&$orderby=PlaceID"], (@[ @3 ]), @"%@", storeType);
+    NSString *aliased = [NSString stringWithFormat:@"Places?$filter=geo.distance(Location, @here) lt 200000&$orderby=PlaceID&@here=%@", OISSeattle];
+    XCTAssertEqualObjects([self placeIDsAt:aliased], (@[ @1, @3 ]), @"%@", storeType);
+    XCTAssertEqualObjects([self placeIDsAt:@"Places?$filter=Location eq null"], (@[ @4 ]), @"the store's own question");
+
+    // Nearest first, farthest first; where there is no location there is
+    // no distance, and null sorts first ascending.
+    NSString *ordered = [NSString stringWithFormat:@"Places?$orderby=%@&$select=PlaceID", distance];
+    XCTAssertEqualObjects([self placeIDsAt:ordered], (@[ @4, @1, @3, @2, @5 ]), @"%@", storeType);
+    ordered = [NSString stringWithFormat:@"Places?$orderby=%@ desc&$select=PlaceID", distance];
+    XCTAssertEqualObjects([self placeIDsAt:ordered], (@[ @5, @2, @3, @1, @4 ]), @"%@", storeType);
+    ordered = [NSString stringWithFormat:@"Places?$filter=%@ lt 300000&$orderby=%@ desc&$select=PlaceID", distance, distance];
+    XCTAssertEqualObjects([self placeIDsAt:ordered], (@[ @2, @3, @1 ]), @"%@", storeType);
+
+    // $count, $top and $skip are of the rows the distance leaves.
+    NSString *counted = [NSString stringWithFormat:@"Places?$filter=%@ lt 300000&$orderby=%@&$top=2&$skip=1&$count=true&$select=PlaceID", distance, distance];
+    OISServiceResponse *page = [self get:counted];
+    XCTAssertEqual(page.status, 200, @"%@", page.text);
+    XCTAssertEqualObjects(page.json[@"@odata.count"], @3, @"%@: %@", storeType, page.text);
+    XCTAssertEqualObjects([page.json[@"value"] valueForKey:@"PlaceID"], (@[ @3, @2 ]));
+    XCTAssertEqualObjects(([self get:[NSString stringWithFormat:@"Places/$count?$filter=%@ gt 200000", distance]].text), @"2", @"%@", storeType);
+
+    // Pages: the nearest two, then a next link to the rest.
+    _service.maxPageSize = 2;
+    NSMutableArray *ids = [NSMutableArray array];
+    NSUInteger pages = 0;
+    NSString *path = [NSString stringWithFormat:@"Places?$filter=%@ lt 300000&$orderby=%@&$select=PlaceID", distance, distance];
+    while (path && pages < 5) {
+      OISServiceResponse *next = [self get:path];
+      XCTAssertEqual(next.status, 200, @"%@", next.text);
+      [ids addObjectsFromArray:[next.json[@"value"] valueForKey:@"PlaceID"]];
+      NSString *link = next.json[@"@odata.nextLink"];
+      path = link ? [self pathOfLink:link] : nil;
+      pages++;
+    }
+    XCTAssertEqual(pages, 2u, @"%@", storeType);
+    XCTAssertEqualObjects(ids, (@[ @1, @3, @2 ]), @"%@", storeType);
+    _service.maxPageSize = 0;
+
+    // By a $compute name, which is written too: metres from Seattle.
+    NSString *computed = [NSString stringWithFormat:@"Places?$compute=%@ as Away&$filter=Away gt 200000&$orderby=Away desc&$select=PlaceID,Away", distance];
+    OISServiceResponse *away = [self get:computed];
+    XCTAssertEqual(away.status, 200, @"%@", away.text);
+    XCTAssertEqualObjects([away.json[@"value"] valueForKey:@"PlaceID"], (@[ @5, @2 ]), @"%@: %@", storeType, away.text);
+    XCTAssertEqualWithAccuracy([[away.json[@"value"] lastObject][@"Away"] doubleValue], 234010.84, 0.01, @"%@", away.text);
+
+    // What is no distance between two points.
+    NSArray *refused = @[ @"geo.distance(Location) lt 5", @"geo.distance(Name, Location) lt 5", @"geo.distance(Location, 'here') lt 5",
+                          @"geo.distance(Location, geography'SRID=4326;LINESTRING(1 2, 3 4)') lt 5",
+                          @"geo.distance(Location, geography'SRID=4326;POINT(200 10)') lt 5",
+                          [NSString stringWithFormat:@"%@ lt 'far'", distance], [NSString stringWithFormat:@"%@ div 1000 lt 'far'", distance],
+                          [NSString stringWithFormat:@"Location eq %@", OISSeattle] ];
+    for (NSString *filter in refused) {
+      OISServiceResponse *r = [self get:[@"Places?$filter=" stringByAppendingString:filter]];
+      XCTAssertEqual(r.status, 400, @"%@: %@", filter, r.text);
+    }
+    XCTAssertEqual([self get:@"Places?$orderby=geo.distance(Name, Location)"].status, 400);
+    XCTAssertEqual([self get:@"Places?$orderby=Location"].status, 400, @"points have no order");
+    NSString *segment = [NSString stringWithFormat:@"Places/$filter(%@ lt 5)", distance];
+    XCTAssertEqual([self get:segment].status, 501, @"the path's filter is the store's");
+  }
+
+  // The plan says where each part runs: the distance here, the rest in the store.
+  _service.explains = YES;
+  NSString *explained = [NSString stringWithFormat:@"$explain/Places?$filter=%@ lt 300000 and PlaceID gt 1", distance];
+  NSString *physical = [self get:explained].json[@"physical"];
+  XCTAssertTrue([physical containsString:@"Store scan Place where PlaceID gt 1"], @"%@", physical);
+  XCTAssertTrue([physical containsString:@"filter(geo.distance(Location, "], @"%@", physical);
+
+  // No more rows are measured than the service works on in memory.
+  _service.explains = NO;
+  _service.maxRowsInMemory = 3;
+  NSString *all = [NSString stringWithFormat:@"Places?$filter=%@ lt 300000", distance];
+  XCTAssertTrue([self get:all].status >= 400);
+  XCTAssertEqualObjects(([self placeIDsAt:[NSString stringWithFormat:@"Places?$filter=%@ lt 300000 and PlaceID gt 2&$orderby=PlaceID", distance]]), (@[ @3 ]),
+                        @"what the store leaves is what counts");
+}
+
+// A delta carries points as a read does; a read the distance chose is not
+// followed by a delta link, since the store matches a delta's rows.
+- (void)testGeographyPointsInADelta
+{
+  [self servePlacesInStoreOfType:NSSQLiteStoreType options:@{ NSPersistentHistoryTrackingKey: @YES }];
+  NSDictionary *track = @{ @"Prefer": @"odata.track-changes" };
+  OISServiceResponse *read = [self send:@"GET" path:@"Places" headers:track body:nil];
+  XCTAssertEqual(read.status, 200, @"%@", read.text);
+  NSString *link = read.json[@"@odata.deltaLink"];
+  XCTAssertNotNil(link, @"%@", read.text);
+  NSDictionary *tacoma = @{ @"type": @"Point", @"coordinates": @[ @(-122.4443), @47.2529 ] };
+  XCTAssertEqual([self send:@"PATCH" path:@"Places(4)" headers:nil body:(@{ @"Location": tacoma })].status, 204);
+  OISServiceResponse *delta = [self get:[self pathOfLink:link]];
+  XCTAssertEqual(delta.status, 200, @"%@", delta.text);
+  XCTAssertEqualObjects([delta.json[@"value"] valueForKey:@"PlaceID"], (@[ @4 ]), @"%@", delta.text);
+  XCTAssertEqualObjects([delta.json[@"value"] firstObject][@"Location"], tacoma);
+
+  NSString *near = [NSString stringWithFormat:@"Places?$filter=geo.distance(Location, %@) lt 100000", OISSeattle];
+  read = [self send:@"GET" path:near headers:track body:nil];
+  XCTAssertEqual(read.status, 200, @"%@", read.text);
+  XCTAssertEqualObjects([read.json[@"value"] valueForKey:@"PlaceID"], (@[ @1, @4 ]));
+  XCTAssertNil(read.json[@"@odata.deltaLink"], @"%@", read.text);
+  XCTAssertNil(read.headers[@"Preference-Applied"]);
+}
+
+// The client: the model $metadata makes holds points, a fetch asks and
+// sorts by distance, and a save sends a point.
+- (void)testTheClientReadsWritesAndAsksByDistance
+{
+  [self servePlacesInStoreOfType:NSSQLiteStoreType options:nil];
+  ODataSchema *schema = [ODataSchema schemaWithData:[self get:@"$metadata"].data error:NULL];
+  NSManagedObjectModel *model = [ODataModelBuilder modelWithSchema:schema];
+  NSEntityDescription *entity = model.entitiesByName[@"Place"];
+  NSAttributeDescription *location = entity.attributesByName[@"location"];
+  XCTAssertEqual(location.attributeType, NSTransformableAttributeType);
+  XCTAssertEqualObjects(location.userInfo[@"OData.type"], @"Edm.GeographyPoint");
+  XCTAssertEqualObjects(location.valueTransformerName, ODataGeographyPointTransformerName);
+  XCTAssertNil(entity.userInfo[@"OData.unmapped"], @"a point is mapped");
+  [ODataIncrementalStore registerStore];
+  OISRecordingTransport *transport = [[OISRecordingTransport alloc] init];
+  transport.next = _service;
+  NSPersistentStoreCoordinator *client = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+  NSError *error = nil;
+  XCTAssertNotNil([client addPersistentStoreWithType:[ODataIncrementalStore storeType] configuration:nil
+                                                 URL:[NSURL URLWithString:@"http://example.test/odata/"]
+                                             options:@{ ODataIncrementalStoreTransportOption: transport } error:&error], @"%@", error);
+  NSManagedObjectContext *context = [[NSManagedObjectContext alloc] init];
+  context.persistentStoreCoordinator = client;
+
+  ODataGeographyPoint *seattle = [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321];
+  NSExpression *distance = [ODataGeoDistanceExpression expressionForDistanceFromKeyPath:@"location" toPoint:seattle];
+  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Place"];
+  fetch.predicate = [NSComparisonPredicate predicateWithLeftExpression:distance rightExpression:[NSExpression expressionForConstantValue:@300000]
+                                                              modifier:NSDirectPredicateModifier type:NSLessThanPredicateOperatorType options:0];
+  fetch.sortDescriptors = @[ [ODataSortDescriptor sortDescriptorWithExpression:distance ascending:NO] ];
+  NSArray *found = [context executeFetchRequest:fetch error:&error];
+  XCTAssertEqualObjects([found valueForKey:@"placeID"], (@[ @2, @3, @1 ]), @"%@", error);
+  NSString *asked = transport.requests.lastObject.URL.absoluteString.stringByRemovingPercentEncoding;
+  XCTAssertTrue([asked containsString:@"$filter=geo.distance(Location, geography'SRID=4326;POINT(-122.3321 47.6062)') lt 300000"], @"%@", asked);
+  XCTAssertTrue([asked containsString:@"$orderby=geo.distance(Location, geography'SRID=4326;POINT(-122.3321 47.6062)') desc"], @"%@", asked);
+  NSManagedObject *portland = found.firstObject;
+  XCTAssertEqualObjects([portland valueForKey:@"location"], [ODataGeographyPoint pointWithLatitude:45.5152 longitude:-122.6784 altitude:@15]);
+  XCTAssertEqualObjects([portland valueForKey:@"home"], seattle);
+
+  [portland setValue:[ODataGeographyPoint pointWithLatitude:45.5231 longitude:-122.6765] forKey:@"location"];
+  [portland setValue:nil forKey:@"home"];
+  NSManagedObject *made = [NSEntityDescription insertNewObjectForEntityForName:@"Place" inManagedObjectContext:context];
+  [made setValue:@8 forKey:@"placeID"];
+  [made setValue:@"Tacoma" forKey:@"name"];
+  [made setValue:[ODataGeographyPoint pointWithLatitude:47.2529 longitude:-122.4443 altitude:@74] forKey:@"location"];
+  XCTAssertTrue([context save:&error], @"%@", error);
+  NSDictionary *row = [self get:@"Places(2)"].json;
+  XCTAssertEqualObjects(row[@"Location"], (@{ @"type": @"Point", @"coordinates": @[ @(-122.6765), @45.5231 ] }));
+  XCTAssertEqualObjects(row[@"Home"], [NSNull null]);
+  XCTAssertEqualObjects([self get:@"Places(8)"].json[@"Location"], (@{ @"type": @"Point", @"coordinates": @[ @(-122.4443), @47.2529, @74 ] }));
+}
+
 #pragma mark Bearer tokens
 
 - (NSDictionary *)JWTFixtures

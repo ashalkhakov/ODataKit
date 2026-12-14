@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "ODataValue.h"
+#import "ODataGeographyPoint.h"
 #include <math.h>
 
 NSString * const ODataUserInfoType = @"OData.type";
@@ -275,6 +276,7 @@ static ODataEdmType OISEdmTypeNamed(NSString *declared)
         @"Edm.Binary": @(ODataEdmBinary),
         @"Org.OData.JSON.V1.JSON": @(ODataEdmJSON), @"JSON.JSON": @(ODataEdmJSON),
         @"Edm.Untyped": @(ODataEdmJSON),
+        @"Edm.GeographyPoint": @(ODataEdmGeographyPoint),
       };
     }
     NSNumber *type = byName[declared];
@@ -448,6 +450,7 @@ static ODataEdmType OISEdmTypeOfValue(id value)
   if ([value isKindOfClass:[NSUUID class]]) return ODataEdmGuid;
   if ([value isKindOfClass:[NSData class]]) return ODataEdmBinary;
   if ([value isKindOfClass:[NSDictionary class]]) return ODataEdmComplex;
+  if ([value isKindOfClass:[ODataGeographyPoint class]]) return ODataEdmGeographyPoint;
   if ([value isKindOfClass:[NSArray class]] || [value isKindOfClass:[NSSet class]] || [value isKindOfClass:[NSOrderedSet class]]) {
     return ODataEdmCollection;
   }
@@ -605,7 +608,10 @@ static BOOL OISJSONIsOfType(id json, ODataEdmType edm)
         ODataSchemaProperty *property = type ? [self.schema property:key ofComplexType:type] : nil;
         // A member the schema does not declare (an open type's) is kept as
         // it came.
-        id decoded = property ? [self valueForJSON:member typeName:property.type] : member;
+        // A point inside a complex value stays the GeoJSON it came as: the
+        // dictionary is archived as a property list, which a point is not.
+        BOOL typed = property && [self edmTypeNamed:OISElementType(property.type) ?: property.type] != ODataEdmGeographyPoint;
+        id decoded = typed ? [self valueForJSON:member typeName:property.type] : member;
         if (decoded) value[key] = decoded;
       }
       return value;
@@ -623,6 +629,9 @@ static BOOL OISJSONIsOfType(id json, ODataEdmType edm)
       }
       return values;
     }
+    case ODataEdmGeographyPoint:
+      // A GeoJSON Point, or no value: what is none is refused.
+      return [ODataGeographyPoint pointWithJSON:json];
     case ODataEdmUnknown:
       return json;
   }
@@ -716,6 +725,8 @@ static BOOL OISJSONIsOfType(id json, ODataEdmType edm)
       for (id item in items) [json addObject:[self JSONForValue:item typeName:element]];
       return json;
     }
+    case ODataEdmGeographyPoint:
+      return [value isKindOfClass:[ODataGeographyPoint class]] ? [(ODataGeographyPoint *)value JSONValue] : value;
     case ODataEdmUnknown:
       return value;
   }
@@ -849,6 +860,9 @@ static NSString *OISAnnotatedTypeName(id annotation)
       if (data) return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
       break;
     }
+    case ODataEdmGeographyPoint:
+      if ([value isKindOfClass:[ODataGeographyPoint class]]) return [(ODataGeographyPoint *)value URLLiteral];
+      break;
     case ODataEdmString:
     case ODataEdmUnknown:
       break;

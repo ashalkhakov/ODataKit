@@ -410,8 +410,8 @@ typedef NS_ENUM(NSInteger, OISStoreAsk) { OISAskObjects, OISAskCount, OISAskGrou
 // The plan (OISServiceCall+Plan.m).
 @interface OISServiceCall (Plan)
 // Whether a filter is evaluated here, over rows read, rather than by the
-// store: a dynamic property it cannot filter by, or what is asked inside a
-// collection of values.
+// store: a dynamic property it cannot filter by, what is asked inside a
+// collection of values, or a distance (geo.distance).
 - (BOOL)filterIsForMemory:(nullable ODataExpression *)filter entity:(NSEntityDescription *)entity computed:(nullable NSDictionary *)computed;
 - (nullable NSArray<NSPredicate *> *)fixedPredicatesSummary:(NSString * _Nullable * _Nullable)summary error:(NSError **)error;
 // A store's answer: known, or asked for (nil until it comes, or once it

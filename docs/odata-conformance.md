@@ -55,7 +55,7 @@ calling the client conformant.
 |---|---|---|---|
 | 1 | Understand `metadata=minimal`, or request `none` / `full` | ✅ | Requests `minimal`. Reads `@odata.etag`, `@odata.nextLink`, `@odata.type` and `@odata.editLink` (writes go to the edit link where one is given). `@odata.id` is not needed: the key is in the row. |
 | 2 | Consume `metadata=full` responses | ✅ | Extra control information is ignored. |
-| 3 | Receive every data type (§7.1) | ⚠️ **live** | Every primitive type, enumerations, complex values and collections (of primitive, enumeration or complex values); see sections 4.3 and 5. Spatial types are left out for now; streams are not in a row but read and written apart, see section 8. |
+| 3 | Receive every data type (§7.1) | ⚠️ **live** | Every primitive type, enumerations, complex values and collections (of primitive, enumeration or complex values); see sections 4.3 and 5. Of the spatial types, `Edm.GeographyPoint` is read and written (a GeoJSON Point, section 5); the others are left out for now. Streams are not in a row but read and written apart, see section 8. |
 | 4 | Interpret control information per the payload's `OData-Version` | ✅ | A 4.01 payload may leave out the `odata.` prefix (`@etag`, `@nextLink`, `@type`, `Orders@count`); the client gives such names their prefix when it parses a response, so the store reads one spelling. A payload that says it is 4.0 is taken as it is; one without `OData-Version` (a part of a `$batch` response, say) is read as 4.01. Decimals written with an exponent (`1.5E3`) are read. |
 | 5 | Accept unknown annotations and control information | ✅ | Ignored. |
 | 6 | Not require `streaming=true` | ✅ | |
@@ -192,7 +192,8 @@ calling the client conformant.
 | `Guid` | UUID, or String with `OData.type` `Edm.Guid` | ✅ | Unquoted in literals and in key paths. |
 | `Binary` | Binary Data | ✅ **live** | Written as base64url, the spec's form; both base64url and plain base64 read, since Northwind sends plain base64. Literal `binary'…'`. |
 | `Stream`, media entities | | ✅ **live** | Not in a row: a row keeps each stream's links, media ETag and content type; see section 8. |
-| Geography, geometry | | — | Left out for now: listed under `OData.unmapped` in a generated model. |
+| `GeographyPoint` | Transformable with `OData.type` `Edm.GeographyPoint`, holding an `ODataGeographyPoint` | ✅ | Latitude and longitude in degrees (WGS 84, SRID 4326), an altitude in metres or none. A GeoJSON Point in a body (`{"type":"Point","coordinates":[-122.3321,47.6062]}`, longitude first; a `crs` other than EPSG:4326 is not read), the literal `geography'SRID=4326;POINT(-122.3321 47.6062)'` in a URL. Kept through `ODataGeographyPointTransformer` (`valueTransformerName`), which a generated model names. `ODataGeoDistanceExpression` in a predicate or an `ODataSortDescriptor` is `geo.distance(…)`, which ODataKit's own service answers in metres along the great circle (docs/server-design.md, "Distance"). A point inside a complex value stays the GeoJSON dictionary it came as. |
+| Other geography types, geometry | | — | Left out for now: listed under `OData.unmapped` in a generated model. `geo.length` and `geo.intersects` are parsed, and `501` at the service. |
 | Enumerations | String or Integer | ✅ **live** | See 4.3. |
 
 ## 6. Transport and platforms
@@ -582,8 +583,11 @@ done on both sides; the rest is ❌ unless marked otherwise.
   an object's key, is not done: Core Data has one row per key. This is
   application time, not the system time Core Data's persistent history
   records, which delta links use.
-- — Geographic types: left out, unless a clean and simple mapping to Core
-  Data turns up.
+- ✅ **Geography points**: `Edm.GeographyPoint` is an
+  `ODataGeographyPoint` in a Transformable attribute, a GeoJSON Point on
+  the wire, with `geo.distance` in `$filter` and `$orderby` (section 5).
+- — The other geographic types (lines, polygons, geometry): left out,
+  unless a clean and simple mapping to Core Data turns up.
 
 The work common to all of them:
 

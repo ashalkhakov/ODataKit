@@ -66,11 +66,22 @@ static void OISAddConjuncts(ODataExpression *e, NSMutableArray *into)
   }
 }
 
+// Whether an expression asks geo.distance, itself or by a $compute name
+// that stands for one.
+static BOOL OISAsksDistance(ODataExpression *e, NSDictionary *computed, NSInteger depth)
+{
+  return [e partsPassingTest:^BOOL(ODataExpression *part) {
+    if (part.kind == ODataExpressionCall && [part.name isEqualToString:@"geo.distance"]) return YES;
+    id named = part.kind == ODataExpressionMember && !part.operand ? computed[part.name] : nil;
+    return [named isKindOfClass:[ODataExpression class]] && depth < 8 && OISAsksDistance(named, computed, depth + 1);
+  }].count > 0;
+}
+
 @implementation OISServiceCall (Plan)
 
 // Filters split: what the store evaluates, and what is evaluated here
-// (conjuncts naming dynamic properties it cannot filter by). NO when all
-// go to the store.
+// (conjuncts naming dynamic properties it cannot filter by, or asking
+// geo.distance). NO when all go to the store.
 - (BOOL)splitFilters:(NSArray<ODataExpression *> *)filters entity:(NSEntityDescription *)entity computed:(NSDictionary *)computed
                store:(NSMutableArray *)store here:(NSMutableArray *)here
 {
@@ -88,10 +99,12 @@ static void OISAddConjuncts(ODataExpression *e, NSMutableArray *into)
 // dynamic property the store cannot filter by (kept in a Transformable,
 // see -[ODataEntitySetHandler storeFiltersDynamicProperties]), or reads
 // inside a collection of values (any, all or $count of an attribute
-// holding an array, a Transformable too).
+// holding an array, a Transformable too), or asks geo.distance, which no
+// store measures.
 - (BOOL)filterIsForMemory:(ODataExpression *)filter entity:(NSEntityDescription *)entity computed:(NSDictionary *)computed
 {
   if (!filter) return NO;
+  if (OISAsksDistance(filter, computed ?: @{}, 0)) return YES;
   ODataEntitySetHandler *handler = [self.service handlerForEntity:entity];
   if (handler.isOpenType && !handler.storeFiltersDynamicProperties && OISNamesUndeclared(filter, entity, self.mapper, computed ?: @{})) return YES;
   // Only a lambda or a $count reads a collection, in the filter or in what
