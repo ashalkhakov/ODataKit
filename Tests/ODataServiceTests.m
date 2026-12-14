@@ -4379,6 +4379,381 @@ static NSAttributeDescription *OISSwatchAttribute(NSString *name, NSAttributeTyp
   }
 }
 
+#pragma mark Collections of values
+
+static NSAttributeDescription *OISNoteCollection(NSString *name, NSString *elementType)
+{
+  NSAttributeDescription *attribute = OISSwatchAttribute(name, NSTransformableAttributeType, [NSString stringWithFormat:@"Collection(%@)", elementType]);
+  attribute.valueTransformerName = @"NSSecureUnarchiveFromData";
+  return attribute;
+}
+
+// Notes, each with its lists: tags (strings), scores (Int64), ratios
+// (Double), flags (Boolean) and dates (DateTimeOffset), each a Transformable
+// attribute holding an NSArray.
+static NSManagedObjectModel *OISNotesModel(void)
+{
+  NSEntityDescription *note = [[NSEntityDescription alloc] init];
+  note.name = @"Note";
+  note.managedObjectClassName = @"NSManagedObject";
+  note.userInfo = @{ @"OData.entitySet": @"Notes" };
+  NSAttributeDescription *identifier = OISSwatchAttribute(@"id", NSInteger32AttributeType, nil);
+  identifier.userInfo = @{ @"OData.property": @"NoteID", @"OData.key": @"YES" };
+  identifier.preservesValueInHistoryOnDeletion = YES;
+  note.properties = @[ identifier, OISSwatchAttribute(@"title", NSStringAttributeType, nil),
+                       OISNoteCollection(@"tags", @"Edm.String"), OISNoteCollection(@"scores", @"Edm.Int64"),
+                       OISNoteCollection(@"ratios", @"Edm.Double"), OISNoteCollection(@"flags", @"Edm.Boolean"),
+                       OISNoteCollection(@"dates", @"Edm.DateTimeOffset") ];
+  NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+  model.entities = @[ note ];
+  return model;
+}
+
+// Five notes: two lists each, one of several, one of one; a note whose
+// lists are empty, and one that was never given any.
+static void OISSeedNotes(NSManagedObjectContext *context)
+{
+  NSArray *rows = @[
+    @{ @"id": @1, @"title": @"one", @"tags": @[ @"a", @"b" ], @"scores": @[ @1, @2, @3 ], @"ratios": @[ @0.5 ], @"flags": @[ @YES ],
+       @"dates": @[ ODataDateFromString(@"2024-01-01T00:00:00Z") ] },
+    @{ @"id": @2, @"title": @"two", @"tags": @[ @"b" ], @"scores": @[ @10 ], @"ratios": @[ @1.5, @2.5 ], @"flags": @[ @NO, @NO ],
+       @"dates": @[ ODataDateFromString(@"2025-06-01T12:00:00Z"), ODataDateFromString(@"2026-01-01T00:00:00Z") ] },
+    @{ @"id": @3, @"title": @"three", @"tags": @[], @"scores": @[], @"ratios": @[], @"flags": @[], @"dates": @[] },
+    @{ @"id": @4, @"title": @"four" },
+    @{ @"id": @5, @"title": @"five", @"tags": @[ @"c", @"a" ], @"scores": @[ @3, @30 ] },
+  ];
+  for (NSDictionary *row in rows) {
+    NSManagedObject *note = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:context];
+    for (NSString *key in row) [note setValue:row[key] forKey:key];
+  }
+}
+
+- (void)serveNotesInStoreOfType:(NSString *)storeType options:(NSDictionary *)options
+{
+  _coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:OISNotesModel()];
+  NSURL *url = nil;
+  if (![storeType isEqualToString:NSInMemoryStoreType]) {
+    url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[[NSProcessInfo processInfo] globallyUniqueString]]];
+    [_storeFiles addObject:url];
+  }
+  NSError *error = nil;
+  XCTAssertNotNil([_coordinator addPersistentStoreWithType:storeType configuration:nil URL:url options:options error:&error], @"%@", error);
+  NSManagedObjectContext *context = [[NSManagedObjectContext alloc] init];
+  context.persistentStoreCoordinator = _coordinator;
+  OISSeedNotes(context);
+  XCTAssertTrue([context save:&error], @"%@", error);
+  _service = [[ODataService alloc] initWithPersistentStoreCoordinator:_coordinator serviceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
+}
+
+- (NSArray *)noteIDsAt:(NSString *)path
+{
+  OISServiceResponse *response = [self get:path];
+  XCTAssertEqual(response.status, 200, @"%@: %@", path, response.text);
+  return [response.json[@"value"] valueForKey:@"NoteID"];
+}
+
+- (NSArray *)noteIDsWhere:(NSString *)filter
+{
+  return [self noteIDsAt:[NSString stringWithFormat:@"Notes?$filter=%@&$select=NoteID&$orderby=NoteID", filter]];
+}
+
+// A collection of primitive values (JSON Format section 7.3): an array in
+// the entity, in $metadata a Collection(...), written whole.
+- (void)testCollectionsOfValuesAreReadAndWritten
+{
+  [self serveNotesInStoreOfType:NSSQLiteStoreType options:nil];
+  XCTAssertEqualObjects(_service.metadataProblems, @[]);
+  OISServiceResponse *metadata = [self get:@"$metadata"];
+  ODataSchema *schema = [ODataSchema schemaWithData:metadata.data error:NULL];
+  ODataSchemaEntityType *type = [schema entityTypeNamed:@"Default.Note"];
+  NSDictionary *declared = @{ @"Tags": @"Collection(Edm.String)", @"Scores": @"Collection(Edm.Int64)", @"Ratios": @"Collection(Edm.Double)",
+                              @"Flags": @"Collection(Edm.Boolean)", @"Dates": @"Collection(Edm.DateTimeOffset)" };
+  for (NSString *name in declared) {
+    ODataSchemaProperty *property = [schema property:name ofEntityType:type];
+    XCTAssertEqualObjects(property.type, declared[name], @"%@", metadata.text);
+    XCTAssertTrue(property.isCollection, @"%@", name);
+  }
+
+  // Read: the entity, the set, $select, the property alone.
+  NSDictionary *one = [self get:@"Notes(1)"].json;
+  XCTAssertEqualObjects(one[@"Tags"], (@[ @"a", @"b" ]));
+  XCTAssertEqualObjects(one[@"Scores"], (@[ @1, @2, @3 ]));
+  XCTAssertEqualObjects(one[@"Ratios"], (@[ @0.5 ]));
+  XCTAssertEqualObjects(one[@"Flags"], (@[ @YES ]));
+  XCTAssertEqualObjects(one[@"Dates"], (@[ @"2024-01-01T00:00:00Z" ]));
+  NSArray *all = [self get:@"Notes?$orderby=NoteID"].json[@"value"];
+  XCTAssertEqualObjects([all valueForKey:@"Tags"], (@[ @[ @"a", @"b" ], @[ @"b" ], @[], @[], @[ @"c", @"a" ] ]),
+                        @"in the order given; one never set is the empty collection, not null");
+  NSDictionary *selected = [[self get:@"Notes?$select=Tags&$filter=NoteID eq 5"].json[@"value"] firstObject];
+  XCTAssertEqualObjects(selected[@"Tags"], (@[ @"c", @"a" ]));
+  XCTAssertNil(selected[@"Scores"], @"%@", selected);
+  XCTAssertEqualObjects([self get:@"Notes(2)/Ratios"].json[@"value"], (@[ @1.5, @2.5 ]));
+  // Int64 as strings where the client asks (JSON Format section 3.2).
+  OISServiceResponse *compatible = [self send:@"GET" path:@"Notes(1)" headers:@{ @"Accept": @"application/json;IEEE754Compatible=true" } body:nil];
+  XCTAssertEqualObjects(compatible.json[@"Scores"], (@[ @"1", @"2", @"3" ]), @"%@", compatible.text);
+
+  // POST: every list; PATCH: one list, replaced whole, the others kept.
+  NSDictionary *body = @{ @"NoteID": @6, @"Title": @"six", @"Tags": @[ @"x", @"y", @"x" ], @"Scores": @[ @7, @"9007199254740993" ],
+                          @"Ratios": @[ @2, @0.25 ], @"Flags": @[ @YES, @NO ], @"Dates": @[ @"2026-03-04T05:06:07Z" ] };
+  OISServiceResponse *created = [self send:@"POST" path:@"Notes" headers:nil body:body];
+  XCTAssertEqual(created.status, 201, @"%@", created.text);
+  XCTAssertEqualObjects(created.json[@"Tags"], (@[ @"x", @"y", @"x" ]), @"a collection, not a set: twice is twice");
+  NSDictionary *six = [self get:@"Notes(6)"].json;
+  XCTAssertEqualObjects(six[@"Scores"], (@[ @7, @9007199254740993LL ]), @"an Int64 written as a string is the number");
+  XCTAssertEqualObjects(six[@"Ratios"], (@[ @2, @0.25 ]));
+  XCTAssertEqualObjects(six[@"Flags"], (@[ @YES, @NO ]));
+  XCTAssertEqualObjects(six[@"Dates"], (@[ @"2026-03-04T05:06:07Z" ]));
+  NSManagedObjectContext *context = [self serviceContext];
+  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Note"];
+  fetch.predicate = [NSPredicate predicateWithFormat:@"id == 6"];
+  NSManagedObject *kept = [[context executeFetchRequest:fetch error:NULL] firstObject];
+  XCTAssertEqualObjects([kept valueForKey:@"dates"], (@[ ODataDateFromString(@"2026-03-04T05:06:07Z") ]), @"kept as dates");
+  XCTAssertEqualObjects([kept valueForKey:@"scores"], (@[ @7, @9007199254740993LL ]));
+
+  OISServiceResponse *patched = [self send:@"PATCH" path:@"Notes(6)" headers:@{ @"Prefer": @"return=representation" } body:@{ @"Tags": @[ @"z" ] }];
+  XCTAssertEqual(patched.status, 200, @"%@", patched.text);
+  XCTAssertEqualObjects(patched.json[@"Tags"], (@[ @"z" ]), @"replaced, not added to");
+  XCTAssertEqualObjects(patched.json[@"Scores"], (@[ @7, @9007199254740993LL ]), @"not named, not touched");
+  XCTAssertEqual([self send:@"PATCH" path:@"Notes(6)" headers:nil body:@{ @"Tags": @[] }].status, 204);
+  XCTAssertEqualObjects([self get:@"Notes(6)"].json[@"Tags"], @[]);
+  XCTAssertEqual([self send:@"PUT" path:@"Notes(6)/Tags" headers:nil body:(@{ @"value": @[ @"p", @"q" ] })].status, 204);
+  XCTAssertEqualObjects([self get:@"Notes(6)"].json[@"Tags"], (@[ @"p", @"q" ]));
+  XCTAssertEqual([self send:@"PATCH" path:@"Notes(6)" headers:nil body:@{ @"Tags": [NSNull null] }].status, 204, @"null: none");
+  XCTAssertEqualObjects([self get:@"Notes(6)"].json[@"Tags"], @[]);
+
+  // An element of another type, or what is no collection: 400, and nothing written.
+  NSDictionary *refused = @{ @"Tags": @[ @[ @"a", @1 ], @"a", @[ @[ @"a" ] ], @[ @YES ] ],
+                             @"Scores": @[ @[ @"x" ], @[ @1.5 ], @[ @YES ], @7 ],
+                             @"Ratios": @[ @[ @"1.5" ], @[ @NO ] ],
+                             @"Flags": @[ @[ @1 ], @[ @"true" ] ],
+                             @"Dates": @[ @[ @"yesterday" ], @[ @20260304 ] ] };
+  for (NSString *name in refused) {
+    for (id value in refused[name]) {
+      OISServiceResponse *r = [self send:@"PATCH" path:@"Notes(1)" headers:nil body:@{ name: value, @"Title": @"changed" }];
+      XCTAssertEqual(r.status, 400, @"%@ = %@: %@", name, value, r.text);
+      r = [self send:@"POST" path:@"Notes" headers:nil body:@{ @"NoteID": @9, name: value }];
+      XCTAssertEqual(r.status, 400, @"%@ = %@: %@", name, value, r.text);
+    }
+  }
+  XCTAssertEqualObjects([self get:@"Notes(1)"].json[@"Title"], @"one");
+  XCTAssertEqual([self get:@"Notes(9)"].status, 404);
+  XCTAssertEqual([self send:@"PATCH" path:@"Notes(1)" headers:nil body:(@{ @"Tags": @[ @"a", [NSNull null] ] })].status, 204, @"an element may be null");
+  XCTAssertEqualObjects([self get:@"Notes(1)"].json[@"Tags"], (@[ @"a", [NSNull null] ]));
+}
+
+// In $batch, both formats: written in a change set, read after it.
+- (void)testCollectionsOfValuesInABatch
+{
+  [self serveNotesInStoreOfType:NSInMemoryStoreType options:nil];
+  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"http://example.test/odata/$batch"]];
+  request.HTTPMethod = @"POST";
+  [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+  NSDictionary *batch = @{ @"requests": @[
+    @{ @"id": @"n", @"atomicityGroup": @"g", @"method": @"post", @"url": @"Notes", @"body": @{ @"NoteID": @7, @"Tags": @[ @"new" ], @"Scores": @[ @4 ] } },
+    @{ @"id": @"p", @"atomicityGroup": @"g", @"method": @"patch", @"url": @"Notes(2)", @"body": @{ @"Tags": @[ @"b", @"new" ] } },
+    @{ @"id": @"r", @"method": @"get", @"url": @"Notes?$filter=Tags/any(t:t%20eq%20'new')&$orderby=NoteID" },
+    @{ @"id": @"x", @"method": @"patch", @"url": @"Notes(1)", @"body": @{ @"Scores": @[ @"many" ] } },
+  ] };
+  request.HTTPBody = [NSJSONSerialization dataWithJSONObject:batch options:0 error:NULL];
+  [request setValue:@"odata.continue-on-error" forHTTPHeaderField:@"Prefer"];
+  OISServiceResponse *r = [self exchange:request];
+  XCTAssertEqual(r.status, 200, @"%@", r.text);
+  NSArray *responses = r.json[@"responses"];
+  XCTAssertEqualObjects([responses valueForKey:@"status"], (@[ @201, @204, @200, @400 ]), @"%@", r.text);
+  XCTAssertEqualObjects(responses[0][@"body"][@"Tags"], (@[ @"new" ]));
+  XCTAssertEqualObjects([responses[2][@"body"][@"value"] valueForKey:@"Tags"], (@[ @[ @"b", @"new" ], @[ @"new" ] ]));
+
+  OISServiceResponse *multipart = [self postBatch:@[
+    @[ @{ @"method": @"PATCH", @"url": @"Notes(7)", @"id": @"1", @"body": @{ @"Ratios": @[ @1.25 ] } } ],
+    @{ @"method": @"GET", @"url": @"Notes(7)" } ] headers:nil];
+  XCTAssertEqual(multipart.status, 200, @"%@", multipart.text);
+  NSArray<ODataBatchPart *> *parts = [self partsOf:multipart];
+  XCTAssertEqual(parts.count, 2u, @"%@", multipart.text);
+  NSDictionary *seven = [self JSONOf:parts.lastObject];
+  XCTAssertEqualObjects(seven[@"Ratios"], (@[ @1.25 ]), @"%@", multipart.text);
+  XCTAssertEqualObjects(seven[@"Tags"], (@[ @"new" ]));
+}
+
+// A delta's entities carry their collections as any entity does.
+- (void)testCollectionsOfValuesInADelta
+{
+  [self serveNotesInStoreOfType:NSSQLiteStoreType options:@{ NSPersistentHistoryTrackingKey: @YES }];
+  NSDictionary *track = @{ @"Prefer": @"odata.track-changes" };
+  OISServiceResponse *read = [self send:@"GET" path:@"Notes" headers:track body:nil];
+  XCTAssertEqual(read.status, 200, @"%@", read.text);
+  NSString *link = read.json[@"@odata.deltaLink"];
+  XCTAssertNotNil(link, @"%@", read.text);
+  XCTAssertEqual([self send:@"PATCH" path:@"Notes(3)" headers:nil body:(@{ @"Tags": @[ @"late" ], @"Scores": @[ @5 ] })].status, 204);
+  OISServiceResponse *delta = [self get:[self pathOfLink:link]];
+  XCTAssertEqual(delta.status, 200, @"%@", delta.text);
+  NSArray *changed = delta.json[@"value"];
+  XCTAssertEqualObjects([changed valueForKey:@"NoteID"], (@[ @3 ]), @"%@", delta.text);
+  XCTAssertEqualObjects(changed.firstObject[@"Tags"], (@[ @"late" ]));
+  XCTAssertEqualObjects(changed.firstObject[@"Scores"], (@[ @5 ]));
+  XCTAssertEqualObjects(changed.firstObject[@"Flags"], @[]);
+
+  // What only memory filters is not followed by a delta link: the store
+  // matches a delta's rows.
+  read = [self send:@"GET" path:@"Notes?$filter=Tags/any(t:t eq 'a')" headers:track body:nil];
+  XCTAssertEqual(read.status, 200, @"%@", read.text);
+  XCTAssertEqual([read.json[@"value"] count], 2u);
+  XCTAssertNil(read.json[@"@odata.deltaLink"], @"%@", read.text);
+  XCTAssertNil(read.headers[@"Preference-Applied"]);
+}
+
+// any and all over a collection of values, and its $count (Part 2 sections
+// 5.1.1.13 and 4.8): the store reads the rows the rest of the request
+// allows, and they are filtered here, where the count, the page and the
+// next link are worked out too.
+- (void)testFilteringByCollectionsOfValues
+{
+  for (NSString *storeType in @[ NSInMemoryStoreType, NSSQLiteStoreType ]) {
+    [self serveNotesInStoreOfType:storeType options:nil];
+    NSDictionary *expected = @{
+      @"Tags/any(t:t eq 'a')": @[ @1, @5 ],
+      @"Tags/any(t:t eq 'b') and Title ne 'two'": @[ @1 ],
+      @"Tags/any(t:t eq 'b') or NoteID eq 4": @[ @1, @2, @4 ],
+      @"not Tags/any(t:t eq 'a')": @[ @2, @3, @4 ],
+      @"Tags/any()": @[ @1, @2, @5 ],
+      @"not Tags/any()": @[ @3, @4 ],
+      @"Tags/all(t:t ne 'b')": @[ @3, @4, @5 ],
+      @"Tags/all(t:t eq 'b')": @[ @2, @3, @4 ],
+      @"Tags/any(t:startswith(t,'c'))": @[ @5 ],
+      @"Tags/any(t:tolower(t) eq 'a') and Tags/any(u:u eq 'c')": @[ @5 ],
+      @"Tags/any(t:t in ('c','z'))": @[ @5 ],
+      @"Tags/any(t:t gt 'a')": @[ @1, @2, @5 ],
+      @"Tags/$count eq 2": @[ @1, @5 ],
+      @"Tags/$count eq 0": @[ @3, @4 ],
+      @"Tags/$count gt Scores/$count": @[ ],
+      @"Scores/$count gt Tags/$count": @[ @1 ],
+      @"Scores/any(s:s gt 5)": @[ @2, @5 ],
+      @"Scores/any(s:s eq 3)": @[ @1, @5 ],
+      @"Scores/all(s:s lt 5)": @[ @1, @3, @4 ],
+      @"Scores/any(s:s in (10,30))": @[ @2, @5 ],
+      @"Ratios/any(r:r ge 2.5)": @[ @2 ],
+      @"Ratios/any(r:r lt 1)": @[ @1 ],
+      @"Flags/any(f:f eq true)": @[ @1 ],
+      @"Flags/any(f:f)": @[ @1 ],
+      @"Flags/all(f:f eq false)": @[ @2, @3, @4, @5 ],
+      @"Dates/any(d:d gt 2025-01-01T00:00:00Z)": @[ @2 ],
+      @"Dates/any(d:d eq 2024-01-01T00:00:00Z)": @[ @1 ],
+      @"Dates/all(d:d lt 2026-01-01T00:00:00Z)": @[ @1, @3, @4, @5 ],
+    };
+    for (NSString *filter in expected) {
+      XCTAssertEqualObjects([self noteIDsWhere:filter], expected[filter], @"%@: %@", storeType, filter);
+    }
+    // $orderby by a collection's $count; $count=true, $top, $skip and
+    // /$count of the rows the filter leaves.
+    XCTAssertEqualObjects([self noteIDsAt:@"Notes?$orderby=Scores/$count desc,NoteID&$select=NoteID"], (@[ @1, @5, @2, @3, @4 ]), @"%@", storeType);
+    OISServiceResponse *counted = [self get:@"Notes?$filter=Tags/any()&$orderby=NoteID desc&$top=2&$count=true&$select=NoteID"];
+    XCTAssertEqual(counted.status, 200, @"%@", counted.text);
+    XCTAssertEqualObjects(counted.json[@"@odata.count"], @3, @"%@: %@", storeType, counted.text);
+    XCTAssertEqualObjects([counted.json[@"value"] valueForKey:@"NoteID"], (@[ @5, @2 ]));
+    XCTAssertEqualObjects([self noteIDsAt:@"Notes?$filter=Tags/any()&$orderby=NoteID&$skip=1&$top=5&$select=NoteID"], (@[ @2, @5 ]));
+    XCTAssertEqualObjects([self get:@"Notes/$count?$filter=Tags/any(t:t eq 'a')"].text, @"2", @"%@", storeType);
+    XCTAssertEqualObjects([self get:@"Notes/$count?$filter=Tags/any(t:t eq 'b') and NoteID gt 1"].text, @"1", @"%@", storeType);
+    // By a $compute name that stands for a question of a collection.
+    XCTAssertEqualObjects([self noteIDsAt:@"Notes?$compute=Scores/$count as N&$filter=N gt 1&$select=NoteID&$orderby=NoteID"], (@[ @1, @5 ]), @"%@", storeType);
+
+    // Pages: a page of the filtered rows, and a next link to the rest.
+    _service.maxPageSize = 2;
+    NSMutableArray *pages = [NSMutableArray array];
+    NSMutableArray *ids = [NSMutableArray array];
+    NSString *path = @"Notes?$filter=Tags/all(t:t ne 'b')&$count=true&$select=NoteID";
+    while (path && pages.count < 5) {
+      OISServiceResponse *page = [self get:path];
+      XCTAssertEqual(page.status, 200, @"%@", page.text);
+      [pages addObject:page];
+      [ids addObjectsFromArray:[page.json[@"value"] valueForKey:@"NoteID"]];
+      XCTAssertEqualObjects(page.json[@"@odata.count"], @3, @"%@", page.text);
+      NSString *next = page.json[@"@odata.nextLink"];
+      path = next ? [self pathOfLink:next] : nil;
+    }
+    XCTAssertEqual(pages.count, 2u, @"%@", storeType);
+    XCTAssertEqualObjects(ids, (@[ @3, @4, @5 ]), @"%@", storeType);
+    _service.maxPageSize = 0;
+
+    // What is no question of a collection, or of its elements.
+    XCTAssertEqual([self get:@"Notes?$filter=Tags eq 'a'"].status, 400, @"a collection is asked with any, all or $count");
+    XCTAssertEqual([self get:@"Notes?$filter=contains(Tags,'a')"].status, 400);
+    XCTAssertEqual([self get:@"Notes?$filter=Scores/any(s:s eq 'three')"].status, 400, @"typed by the element");
+    XCTAssertEqual([self get:@"Notes?$filter=Dates/any(d:d gt 'soon')"].status, 400);
+    XCTAssertEqual([self get:@"Notes?$filter=Title/any(t:t eq 'a')"].status, 400, @"not a collection");
+    XCTAssertEqual([self get:@"Notes?$orderby=Tags"].status, 400, @"no order of collections");
+    XCTAssertEqual([self get:@"Notes/$filter(Tags/any())"].status, 501, @"the path's filter is the store's");
+  }
+
+  // The plan says where each part runs.
+  _service.explains = YES;
+  NSString *physical = [self get:@"$explain/Notes?$filter=Tags/any(t:t eq 'a') and NoteID gt 1&$count=true"].json[@"physical"];
+  XCTAssertTrue([physical containsString:@"Store scan Note where NoteID gt 1"], @"%@", physical);
+  XCTAssertTrue([physical containsString:@"filter(Tags/any(t:t eq 'a'))"], @"%@", physical);
+}
+
+// More rows than the service works on in memory: said, not cut short.
+- (void)testFilteringByCollectionsKeepsToTheRowsInMemory
+{
+  [self serveNotesInStoreOfType:NSInMemoryStoreType options:nil];
+  _service.maxRowsInMemory = 3;
+  OISServiceResponse *refused = [self get:@"Notes?$filter=Tags/any(t:t eq 'a')"];
+  XCTAssertTrue(refused.status >= 400, @"%@", refused.text);
+  XCTAssertEqualObjects(([self noteIDsWhere:@"Tags/any(t:t eq 'a') and NoteID gt 2"]), (@[ @5 ]), @"what the store leaves is what counts");
+}
+
+// The client: the model $metadata makes, arrays both ways, and ANY,
+// CONTAINS and IN asked as any().
+- (void)testTheClientReadsWritesAndAsksCollectionsOfValues
+{
+  [self serveNotesInStoreOfType:NSSQLiteStoreType options:nil];
+  ODataSchema *schema = [ODataSchema schemaWithData:[self get:@"$metadata"].data error:NULL];
+  NSManagedObjectModel *model = [ODataModelBuilder modelWithSchema:schema];
+  NSEntityDescription *entity = model.entitiesByName[@"Note"];
+  XCTAssertEqual([entity.attributesByName[@"tags"] attributeType], NSTransformableAttributeType);
+  XCTAssertEqualObjects([(NSAttributeDescription *)entity.attributesByName[@"tags"] userInfo][@"OData.type"], @"Collection(Edm.String)");
+  [ODataIncrementalStore registerStore];
+  OISRecordingTransport *transport = [[OISRecordingTransport alloc] init];
+  transport.next = _service;
+  NSPersistentStoreCoordinator *client = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+  NSError *error = nil;
+  XCTAssertNotNil([client addPersistentStoreWithType:[ODataIncrementalStore storeType] configuration:nil
+                                                 URL:[NSURL URLWithString:@"http://example.test/odata/"]
+                                             options:@{ ODataIncrementalStoreTransportOption: transport } error:&error], @"%@", error);
+  NSManagedObjectContext *context = [[NSManagedObjectContext alloc] init];
+  context.persistentStoreCoordinator = client;
+  NSDictionary *asked = @{ @"ANY tags == 'a'": @[ @1, @5 ], @"tags CONTAINS 'b'": @[ @1, @2 ], @"'c' IN tags": @[ @5 ],
+                           @"ANY scores > 5": @[ @2, @5 ], @"scores CONTAINS 3": @[ @1, @5 ], @"ALL tags != 'b'": @[ @3, @4, @5 ],
+                           @"NOT (tags CONTAINS 'a')": @[ @2, @3, @4 ], @"tags CONTAINS 'a' AND title == 'five'": @[ @5 ] };
+  for (NSString *format in asked) {
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Note"];
+    fetch.predicate = [NSPredicate predicateWithFormat:format];
+    fetch.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"noteID" ascending:YES] ];
+    NSArray *found = [context executeFetchRequest:fetch error:&error];
+    XCTAssertEqualObjects([found valueForKey:@"noteID"], asked[format], @"%@: %@", format, error);
+  }
+  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Note"];
+  fetch.predicate = [NSPredicate predicateWithFormat:@"tags CONTAINS %@", @"c"];
+  NSManagedObject *five = [[context executeFetchRequest:fetch error:&error] firstObject];
+  XCTAssertTrue([transport.requests.lastObject.URL.absoluteString.stringByRemovingPercentEncoding containsString:@"Tags/any(x0:x0 eq 'c')"],
+                @"%@", transport.requests.lastObject.URL);
+  XCTAssertEqualObjects([five valueForKey:@"tags"], (@[ @"c", @"a" ]), @"%@", error);
+  XCTAssertEqualObjects([five valueForKey:@"scores"], (@[ @3, @30 ]));
+  XCTAssertEqualObjects([five valueForKey:@"flags"], @[]);
+
+  [five setValue:@[ @"c", @"d" ] forKey:@"tags"];
+  [five setValue:@[ ODataDateFromString(@"2026-12-01T00:00:00Z") ] forKey:@"dates"];
+  NSManagedObject *made = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:context];
+  [made setValue:@8 forKey:@"noteID"];
+  [made setValue:@[ @"fresh" ] forKey:@"tags"];
+  [made setValue:@[ @YES, @NO ] forKey:@"flags"];
+  XCTAssertTrue([context save:&error], @"%@", error);
+  NSDictionary *row = [self get:@"Notes(5)"].json;
+  XCTAssertEqualObjects(row[@"Tags"], (@[ @"c", @"d" ]));
+  XCTAssertEqualObjects(row[@"Dates"], (@[ @"2026-12-01T00:00:00Z" ]));
+  row = [self get:@"Notes(8)"].json;
+  XCTAssertEqualObjects(row[@"Tags"], (@[ @"fresh" ]));
+  XCTAssertEqualObjects(row[@"Flags"], (@[ @YES, @NO ]));
+}
+
 #pragma mark Authentication
 
 - (void)testTrustedProxyHeaders

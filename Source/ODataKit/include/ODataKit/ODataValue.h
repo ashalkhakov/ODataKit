@@ -61,6 +61,21 @@ typedef NS_ENUM(NSInteger, ODataEdmType) {
 // IEEE754Compatible=true; reading accepts numbers and strings either way.
 @property (nonatomic) BOOL IEEE754Compatible;
 
+// A collection is read only if each of its elements is written as a
+// value of its element type is, and is one: a number among
+// Collection(Edm.String)'s, or a date that is none, makes the whole
+// collection no value (nil), where otherwise the number is taken as its
+// text and the date left out as null. A service's coder checks what it is
+// sent; a client's, NO (the default), reads what it is given.
+@property (nonatomic) BOOL checksElements;
+
+// A collection with no value (nil) is written as the empty one, which is
+// what OData has in place of a null collection (CSDL section 7.2.1 has
+// Nullable say it of the elements). A service's coder does; a client's, NO
+// (the default), writes null as of any other attribute, and the store
+// leaves it out of what it sends.
+@property (nonatomic) BOOL writesNoCollectionAsEmpty;
+
 // By userInfo[@"OData.type"] and the Core Data type alone.
 + (ODataEdmType)edmTypeForAttribute:(nullable NSAttributeDescription *)attribute;
 
@@ -81,7 +96,8 @@ typedef NS_ENUM(NSInteger, ODataEdmType) {
 // JSON cannot be one (a date that does not parse, say).
 - (nullable id)coreDataValueForJSON:(id)json attribute:(NSAttributeDescription *)attribute;
 
-// The JSON value for a Core Data value; NSNull for nil.
+// The JSON value for a Core Data value; NSNull for nil (but see
+// writesNoCollectionAsEmpty).
 - (id)JSONForCoreDataValue:(nullable id)value attribute:(NSAttributeDescription *)attribute;
 
 // A URL literal: typed by the attribute where there is one, else by the

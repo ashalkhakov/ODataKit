@@ -312,6 +312,24 @@ static ODataExpression *OISAlongPath(ODataExpression *from, NSString *path, NSEr
   if (cmp.comparisonPredicateModifier != NSDirectPredicateModifier) {
     return [self translateLambda:cmp error:error];
   }
+  // tags CONTAINS 'x', and 'x' IN tags, of a collection of values: some
+  // element is 'x', as ANY tags == 'x' says it.
+  NSExpression *values = nil, *element = nil;
+  if (cmp.predicateOperatorType == NSContainsPredicateOperatorType && [self endsAtValues:cmp.leftExpression]) {
+    values = cmp.leftExpression;
+    element = cmp.rightExpression;
+  } else if (cmp.predicateOperatorType == NSInPredicateOperatorType && cmp.leftExpression.expressionType == NSConstantValueExpressionType
+             && [self endsAtValues:cmp.rightExpression]) {
+    values = cmp.rightExpression;
+    element = cmp.leftExpression;
+  }
+  if (values) {
+    NSComparisonPredicate *any = (NSComparisonPredicate *)[NSComparisonPredicate predicateWithLeftExpression:values rightExpression:element
+                                                                                                    modifier:NSAnyPredicateModifier
+                                                                                                        type:NSEqualToPredicateOperatorType
+                                                                                                     options:cmp.options];
+    return [self translateLambda:any error:error];
+  }
   if ([self comparesObjects:cmp.rightExpression]) {
     return [self translateObjectComparison:cmp error:error];
   }
@@ -1025,6 +1043,36 @@ static ODataExpression *OISAlongPath(ODataExpression *from, NSString *path, NSEr
 }
 
 #pragma mark - ANY / ALL
+
+// Whether a key path ends at a collection of values: an attribute, or a
+// complex value's member, holding an array (Collection(Edm.String)); not a
+// to-many relationship, whose members are objects.
+- (BOOL)endsAtValues:(NSExpression *)expression
+{
+  if (expression.expressionType != NSKeyPathExpressionType) return NO;
+  NSEntityDescription *current = self.elementType ? nil : self.entity;
+  NSString *type = self.elementType;
+  for (NSString *part in [expression.keyPath componentsSeparatedByString:@"."]) {
+    if (current) {
+      NSRelationshipDescription *relationship = current.relationshipsByName[part];
+      if (relationship.isToMany) return NO;
+      if (relationship) {
+        current = relationship.destinationEntity;
+        continue;
+      }
+      NSAttributeDescription *attribute = current.attributesByName[part];
+      if (!attribute) return NO;
+      type = [self.mapper.values typeNameOfAttribute:attribute];
+      current = nil;
+    } else {
+      if (!type) return NO;
+      NSString *member = nil;
+      [self.mapper memberPath:@[ part ] ofType:type memberType:&member];
+      type = member;
+    }
+  }
+  return !current && [type hasPrefix:@"Collection("] && [type hasSuffix:@")"];
+}
 
 // ANY products.unitPrice > 100  ->  Products/any(x0:x0/UnitPrice gt 100)
 // The key path splits at its first to-many relationship: what comes before

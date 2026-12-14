@@ -67,7 +67,12 @@ some operators are fused into what the store does:
 - **Store scan**(entity, predicate, sort, offset, limit, prefetch):
   Scan with the Select, Sort and Limit above it pushed down, as far as
   the predicate builder writes them and nothing below them ran here.
-  A bound scalar is a parameter: the predicate can use it.
+  A bound scalar is a parameter: the predicate can use it. A filter's
+  conjunct that asks inside a collection of values (`Tags/any(…)`,
+  `Tags/$count`: a Transformable, which no store asks inside) or names a
+  dynamic property kept in the entity is not pushed down: it is a
+  `filter()` here, over the scan with the rest of the filter, and the
+  Sort, Limit and Count above it run here too.
 - **Store aggregate**: an Aggregate on a Store scan, where the store's
   grouping gives exactly what the in-memory one would.
 - **Store count**: Count of a Store scan.
