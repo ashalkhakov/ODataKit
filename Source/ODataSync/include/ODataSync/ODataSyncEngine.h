@@ -340,7 +340,8 @@ typedef NS_ENUM(NSInteger, ODataSyncPhase) {
 // sync makes, and each synced entity by its key (ODataSyncKey, unless an
 // index of the app's begins with it); what else the app's queries filter
 // or sort by is the app's to index (docs/offline-sync.md, 3.3). A store
-// made before an index does not get it.
+// made before an index does not get it. Called again for the configuration
+// of another store that syncs (persistentStore), it adds them to that one.
 + (void)addBookkeepingToModel:(NSManagedObjectModel *)model configuration:(nullable NSString *)configuration;
 // The compiled model at url (ODataSyncModelAtURL), the bookkeeping added.
 + (nullable NSManagedObjectModel *)modelWithBookkeepingAtURL:(NSURL *)url configuration:(nullable NSString *)configuration error:(NSError **)error;
@@ -350,6 +351,15 @@ typedef NS_ENUM(NSInteger, ODataSyncPhase) {
 - (instancetype)initWithCoordinator:(NSPersistentStoreCoordinator *)coordinator NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 @property (nonatomic, readonly) NSPersistentStoreCoordinator *coordinator;
+// The one of the coordinator's stores this engine syncs, when several have
+// the same entities (an app with a store for each of its databases): an
+// engine for each, with remotes of its own, and what one does touches no
+// other's store. Each store has the bookkeeping. An object the app makes
+// is of the store it is assigned to (-assignObject:toPersistentStore:), or
+// of the first. Set before the first sync and the app's first save, and
+// again should the store be removed and added anew. nil, the default: the
+// coordinator has one such store.
+@property (atomic, strong, nullable) NSPersistentStore *persistentStore;
 @property (nonatomic, readonly, copy) NSArray<ODataSyncRemote *> *remotes;
 - (void)addRemote:(ODataSyncRemote *)remote;
 // No longer synced with (a peer gone): what it was sent is kept.

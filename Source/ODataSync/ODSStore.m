@@ -131,7 +131,11 @@ static NSString *ODSIndexKey(NSString *entityName, NSString *keyText)
 
 + (void)addBookkeepingToModel:(NSManagedObjectModel *)model configuration:(NSString *)configuration
 {
-  if (model.entitiesByName[ODSRemoteStateEntity]) return;
+  if (model.entitiesByName[ODSRemoteStateEntity]) {
+    // Another store's configuration of a model that has them already.
+    [self addBookkeepingOfModel:model toConfiguration:configuration];
+    return;
+  }
   NSEntityDescription *outbox = ODSEntity(ODSOutboxEntity, @[ ODSAttribute(@"remote", NSStringAttributeType), ODSAttribute(@"entityType", NSStringAttributeType),
                                   ODSAttribute(@"key", NSBinaryDataAttributeType), ODSAttribute(@"keyText", NSStringAttributeType),
                                   ODSAttribute(@"operation", NSInteger16AttributeType), ODSAttribute(@"properties", NSBinaryDataAttributeType),
@@ -165,10 +169,19 @@ static NSString *ODSIndexKey(NSString *entityName, NSString *keyText)
   ODSStoreBinariesExternally(model, roots.array);
   model.entities = [model.entities arrayByAddingObjectsFromArray:added];
   [model setEntities:synced forConfiguration:ODataSyncPeerConfiguration];
-  if (configuration) {
-    NSArray *entities = [model entitiesForConfiguration:configuration] ?: @[];
-    [model setEntities:[entities arrayByAddingObjectsFromArray:added] forConfiguration:configuration];
+  [self addBookkeepingOfModel:model toConfiguration:configuration];
+}
+
++ (void)addBookkeepingOfModel:(NSManagedObjectModel *)model toConfiguration:(NSString *)configuration
+{
+  if (!configuration) return;
+  NSMutableArray<NSEntityDescription *> *entities = [NSMutableArray arrayWithArray:[model entitiesForConfiguration:configuration] ?: @[]];
+  NSArray *names = [entities valueForKey:@"name"];
+  for (NSString *name in @[ ODSRemoteStateEntity, ODSOutboxEntity, ODSShadowEntity, ODSTombstoneEntity ]) {
+    NSEntityDescription *entity = model.entitiesByName[name];
+    if (entity && ![names containsObject:name]) [entities addObject:entity];
   }
+  [model setEntities:entities forConfiguration:configuration];
 }
 
 - (instancetype)initWithCoordinator:(NSPersistentStoreCoordinator *)coordinator codec:(ODSCodec *)codec
@@ -177,7 +190,50 @@ static NSString *ODSIndexKey(NSString *entityName, NSString *keyText)
   if (!self) return nil;
   _coordinator = coordinator;
   _codec = codec;
+  codec.store = self;
   return self;
+}
+
+#pragma mark The store of several
+
+- (NSPersistentStore *)storeOfMetadata
+{
+  return self.persistentStore ?: self.coordinator.persistentStores.firstObject;
+}
+
+- (NSFetchRequest *)requestFor:(NSString *)entityName
+{
+  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:entityName];
+  NSPersistentStore *store = self.persistentStore;
+  if (store) fetch.affectedStores = @[ store ];
+  return fetch;
+}
+
+- (NSManagedObject *)insert:(NSString *)entityName inContext:(NSManagedObjectContext *)context
+{
+  return [self insertObjectOf:self.coordinator.managedObjectModel.entitiesByName[entityName] inContext:context];
+}
+
+- (NSManagedObject *)insertObjectOf:(NSEntityDescription *)entity inContext:(NSManagedObjectContext *)context
+{
+  NSManagedObject *object = [[NSManagedObject alloc] initWithEntity:entity insertIntoManagedObjectContext:context];
+  NSPersistentStore *store = self.persistentStore;
+  if (store) [context assignObject:object toPersistentStore:store];
+  return object;
+}
+
+- (NSSet<NSManagedObject *> *)objectsOfStoreAmong:(NSSet<NSManagedObject *> *)objects
+{
+  NSPersistentStore *store = self.persistentStore;
+  if (!store || !objects.count) return objects;
+  // One the app made and put in no store: Core Data says which it goes to
+  // with its permanent ID, which it is given now and not a moment later.
+  NSMutableArray<NSManagedObject *> *unsaid = [NSMutableArray array];
+  for (NSManagedObject *object in objects) if (!object.objectID.persistentStore) [unsaid addObject:object];
+  if (unsaid.count) [unsaid.firstObject.managedObjectContext obtainPermanentIDsForObjects:unsaid error:NULL];
+  NSMutableSet<NSManagedObject *> *own = [NSMutableSet set];
+  for (NSManagedObject *object in objects) if (object.objectID.persistentStore == store) [own addObject:object];
+  return own;
 }
 
 - (NSManagedObjectContext *)contextWritingAs:(NSString *)author
@@ -193,12 +249,12 @@ static NSString *ODSIndexKey(NSString *entityName, NSString *keyText)
 
 - (NSManagedObject *)stateOf:(ODataSyncRemote *)remote inContext:(NSManagedObjectContext *)context
 {
-  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:ODSRemoteStateEntity];
+  NSFetchRequest *fetch = [self requestFor:ODSRemoteStateEntity];
   fetch.predicate = [NSPredicate predicateWithFormat:@"remote == %@", remote.identifier];
   fetch.fetchLimit = 1;
   NSManagedObject *state = [[context executeFetchRequest:fetch error:NULL] firstObject];
   if (!state) {
-    state = [NSEntityDescription insertNewObjectForEntityForName:ODSRemoteStateEntity inManagedObjectContext:context];
+    state = [self insert:ODSRemoteStateEntity inContext:context];
     [state setValue:remote.identifier forKey:@"remote"];
   }
   return state;
@@ -227,7 +283,7 @@ static NSString *ODSIndexKey(NSString *entityName, NSString *keyText)
   index->_merges = [NSMutableDictionary dictionary];
   [self endOutboxIndex];
   index->_next = [self nextSequenceIn:context];
-  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:ODSOutboxEntity];
+  NSFetchRequest *fetch = [self requestFor:ODSOutboxEntity];
   fetch.predicate = [NSPredicate predicateWithFormat:@"remote == %@", remote.identifier];
   fetch.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"sequence" ascending:YES] ];
   for (NSManagedObject *entry in [context executeFetchRequest:fetch error:NULL]) {
@@ -268,7 +324,7 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
 {
   ODSOutboxIndex *index = [self indexFor:remote context:context];
   if (index) return ODSLive(index->_rows[ODSIndexKey(entityName, keyText)]);
-  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:ODSOutboxEntity];
+  NSFetchRequest *fetch = [self requestFor:ODSOutboxEntity];
   fetch.predicate = [NSPredicate predicateWithFormat:@"remote == %@ AND entityType == %@ AND keyText == %@ AND operation != %d",
                                                      remote.identifier, entityName, keyText, (int)ODataSyncOperationMerge];
   fetch.fetchLimit = 1;
@@ -280,7 +336,7 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
 {
   ODSOutboxIndex *index = [self indexFor:remote context:context];
   if (index) return ODSLive(index->_merges[ODSIndexKey(entityName, keyText)]);
-  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:ODSOutboxEntity];
+  NSFetchRequest *fetch = [self requestFor:ODSOutboxEntity];
   fetch.predicate = [NSPredicate predicateWithFormat:@"remote == %@ AND entityType == %@ AND keyText == %@ AND operation == %d",
                                                      remote.identifier, entityName, keyText, (int)ODataSyncOperationMerge];
   fetch.fetchLimit = 1;
@@ -289,7 +345,7 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
 
 - (NSArray<NSManagedObject *> *)mergeEntriesFor:(ODataSyncRemote *)remote inContext:(NSManagedObjectContext *)context
 {
-  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:ODSOutboxEntity];
+  NSFetchRequest *fetch = [self requestFor:ODSOutboxEntity];
   fetch.predicate = [NSPredicate predicateWithFormat:@"remote == %@ AND operation == %d AND setAside != YES", remote.identifier,
                                                      (int)ODataSyncOperationMerge];
   fetch.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"sequence" ascending:YES] ];
@@ -306,12 +362,12 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
 - (NSManagedObject *)shadowOf:(NSString *)entityName keyText:(NSString *)keyText remote:(ODataSyncRemote *)remote
                     inContext:(NSManagedObjectContext *)context make:(BOOL)make
 {
-  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:ODSShadowEntity];
+  NSFetchRequest *fetch = [self requestFor:ODSShadowEntity];
   fetch.predicate = [NSPredicate predicateWithFormat:@"remote == %@ AND entityType == %@ AND keyText == %@", remote.identifier, entityName, keyText];
   fetch.fetchLimit = 1;
   NSManagedObject *shadow = [[context executeFetchRequest:fetch error:NULL] firstObject];
   if (!shadow && make) {
-    shadow = [NSEntityDescription insertNewObjectForEntityForName:ODSShadowEntity inManagedObjectContext:context];
+    shadow = [self insert:ODSShadowEntity inContext:context];
     [shadow setValue:remote.identifier forKey:@"remote"];
     [shadow setValue:entityName forKey:@"entityType"];
     [shadow setValue:keyText forKey:@"keyText"];
@@ -324,7 +380,7 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
   // In a pass: counted here (every entry it makes takes its place).
   ODSOutboxIndex *index = [self currentIndex];
   if (index && index->_context == context) return index->_next++;
-  NSFetchRequest *last = [NSFetchRequest fetchRequestWithEntityName:ODSOutboxEntity];
+  NSFetchRequest *last = [self requestFor:ODSOutboxEntity];
   last.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"sequence" ascending:NO] ];
   last.fetchLimit = 1;
   return [[[[context executeFetchRequest:last error:NULL] firstObject] valueForKey:@"sequence"] longLongValue] + 1;
@@ -334,7 +390,7 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
                          remote:(ODataSyncRemote *)remote context:(NSManagedObjectContext *)context
 {
   int64_t sequence = [self nextSequenceIn:context];
-  NSManagedObject *entry = [NSEntityDescription insertNewObjectForEntityForName:ODSOutboxEntity inManagedObjectContext:context];
+  NSManagedObject *entry = [self insert:ODSOutboxEntity inContext:context];
   [entry setValue:remote.identifier forKey:@"remote"];
   [entry setValue:root.name forKey:@"entityType"];
   [entry setValue:ODSArchive(key) forKey:@"key"];
@@ -349,7 +405,7 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
 
 - (NSFetchRequest *)tombstonesOf:(NSString *)entityName keyText:(NSString *)keyText
 {
-  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:ODSTombstoneEntity];
+  NSFetchRequest *fetch = [self requestFor:ODSTombstoneEntity];
   fetch.predicate = [NSPredicate predicateWithFormat:@"entityType == %@ AND keyText == %@", entityName, keyText];
   return fetch;
 }
@@ -375,7 +431,7 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
 - (void)rememberDeletionOf:(NSString *)entityName keyText:(NSString *)keyText versions:(NSDictionary *)versions
                  inContext:(NSManagedObjectContext *)context
 {
-  NSManagedObject *tombstone = [NSEntityDescription insertNewObjectForEntityForName:ODSTombstoneEntity inManagedObjectContext:context];
+  NSManagedObject *tombstone = [self insert:ODSTombstoneEntity inContext:context];
   [tombstone setValue:entityName forKey:@"entityType"];
   [tombstone setValue:keyText forKey:@"keyText"];
   [tombstone setValue:[NSDate date] forKey:@"deleted"];
@@ -386,7 +442,7 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
 {
   NSManagedObjectContext *context = [self contextWritingAs:ODataSyncBookkeepingAuthor];
   [context performBlockAndWait:^{
-    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:ODSTombstoneEntity];
+    NSFetchRequest *fetch = [self requestFor:ODSTombstoneEntity];
     fetch.predicate = [NSPredicate predicateWithFormat:@"deleted < %@", date];
     for (NSManagedObject *tombstone in [context executeFetchRequest:fetch error:NULL]) [context deleteObject:tombstone];
     if (context.hasChanges) [context save:NULL];
@@ -399,7 +455,7 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
 {
   @synchronized (self) {
     if (_replicaID) return _replicaID;
-    NSPersistentStore *store = self.coordinator.persistentStores.firstObject;
+    NSPersistentStore *store = [self storeOfMetadata];
     NSDictionary *metadata = store ? [self.coordinator metadataForPersistentStore:store] : nil;
     _replicaID = metadata[@"ODataSync.replica"];
     if (!_replicaID) {
@@ -417,7 +473,7 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
 - (int64_t)nextCount
 {
   @synchronized (self) {
-    NSPersistentStore *store = self.coordinator.persistentStores.firstObject;
+    NSPersistentStore *store = [self storeOfMetadata];
     NSMutableDictionary *metadata = [[self.coordinator metadataForPersistentStore:store] mutableCopy] ?: [NSMutableDictionary dictionary];
     int64_t count = [metadata[@"ODataSync.count"] longLongValue] + 1;
     metadata[@"ODataSync.count"] = @(count);
@@ -431,7 +487,7 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
 // shape (a conflict set aside stays so).
 - (BOOL)noticeModelVersion:(NSString *)version
 {
-  NSPersistentStore *store = self.coordinator.persistentStores.firstObject;
+  NSPersistentStore *store = [self storeOfMetadata];
   if (!version || !store) return NO;
   NSDictionary *metadata = [self.coordinator metadataForPersistentStore:store];
   NSString *before = metadata[@"ODataSync.model"];
@@ -441,7 +497,7 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
   [self.coordinator setMetadata:changed forPersistentStore:store];
   NSManagedObjectContext *context = [self contextWritingAs:ODataSyncBookkeepingAuthor];
   [context performBlockAndWait:^{
-    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:ODSOutboxEntity];
+    NSFetchRequest *fetch = [self requestFor:ODSOutboxEntity];
     fetch.predicate = before ? [NSPredicate predicateWithFormat:@"setAside == YES AND status != 409"] : [NSPredicate predicateWithValue:NO];
     for (NSManagedObject *entry in [context executeFetchRequest:fetch error:NULL]) {
       [entry setValue:@NO forKey:@"setAside"];
@@ -460,7 +516,7 @@ static NSManagedObject *ODSLive(NSManagedObject *entry)
   NSManagedObjectContext *context = [self contextWritingAs:ODataSyncBookkeepingAuthor];
   NSMutableArray *changes = [NSMutableArray array];
   [context performBlockAndWait:^{
-    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:ODSOutboxEntity];
+    NSFetchRequest *fetch = [self requestFor:ODSOutboxEntity];
     fetch.predicate = predicate;
     fetch.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"sequence" ascending:YES] ];
     NSArray *entries = [context executeFetchRequest:fetch error:NULL] ?: @[];

@@ -130,6 +130,16 @@ NSManagedObjectModel *ODataSyncModelAtURL(NSURL *url, NSError **error)
   return [self initWithCoordinator:coordinator service:NO];
 }
 
+- (NSPersistentStore *)persistentStore
+{
+  return _store.persistentStore;
+}
+
+- (void)setPersistentStore:(NSPersistentStore *)store
+{
+  _store.persistentStore = store;
+}
+
 - (instancetype)initServiceWithCoordinator:(NSPersistentStoreCoordinator *)coordinator
 {
   return [self initWithCoordinator:coordinator service:YES];
@@ -522,7 +532,7 @@ NSManagedObjectModel *ODataSyncModelAtURL(NSURL *url, NSError **error)
       for (ODataSyncRemote *remote in self.remotes) {
         for (NSEntityDescription *root in [self->_model rootEntitiesGoing:up toward:remote]) {
           if (![self->_model mergesEntity:root]) continue;
-          NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:root.name];
+          NSFetchRequest *fetch = [self->_store requestFor:root.name];
           fetch.includesSubentities = YES;
           fetch.resultType = NSManagedObjectIDResultType;
           NSArray<NSManagedObjectID *> *ids = [context executeFetchRequest:fetch error:NULL] ?: @[];

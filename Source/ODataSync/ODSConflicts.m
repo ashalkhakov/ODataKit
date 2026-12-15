@@ -277,7 +277,7 @@ static NSString *ODSFingerprint(NSDictionary *values)
 {
   NSManagedObject *object = [self.codec objectOfEntity:entity key:key inContext:context];
   if (object) return object;
-  object = [[NSManagedObject alloc] initWithEntity:entity insertIntoManagedObjectContext:context];
+  object = [self.store insertObjectOf:entity inContext:context];
   for (NSString *name in key) [object setValue:key[name] forKey:name];
   return object;
 }

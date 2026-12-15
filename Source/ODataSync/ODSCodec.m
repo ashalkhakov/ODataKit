@@ -115,7 +115,7 @@
     if (!key[attribute.name]) return nil;
     [conditions addObject:[NSPredicate predicateWithFormat:@"%K == %@", attribute.name, key[attribute.name]]];
   }
-  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:root.name];
+  NSFetchRequest *fetch = [self.store requestFor:root.name] ?: [NSFetchRequest fetchRequestWithEntityName:root.name];
   fetch.predicate = [NSCompoundPredicate andPredicateWithSubpredicates:conditions];
   fetch.includesSubentities = YES;
   fetch.fetchLimit = 1;
