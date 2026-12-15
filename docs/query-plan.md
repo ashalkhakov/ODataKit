@@ -59,10 +59,13 @@ extend; for `$orderby` what the `$filter` left; in `$apply`, the
 transformation's input; within `$expand`, each parent's members.
 
 A filter's conjunct that measures a distance (`geo.distance(Location,
-geography'…')`: a point is an archive in every store, and none measures
-a great circle) is not pushed down either: it is a `filter()` here, over
-the scan with the rest of the filter, and the Sort (an `orderby()` when
-it is by distance), Limit and Count above it run here too.
+geography'…')`) is pushed down where the store measures it: each store is
+asked (`-[OISServiceCall storePredicateOf:entity:]`). Otherwise it is a
+`filter()` here, over the scan with the rest of the filter, and the Sort
+(an `orderby()` when it is by distance), Limit and Count above it run
+here too. A Sort by distance with a Limit on it is a *ranked* scan where
+the store orders by one: the store gives the page's keys in order, and
+the rows are then read by key.
 
 ## Logical and physical plans
 
@@ -75,10 +78,11 @@ some operators are fused into what the store does:
   the predicate builder writes them and nothing below them ran here.
   A bound scalar is a parameter: the predicate can use it. A filter's
   conjunct that asks inside a collection of values (`Tags/any(…)`,
-  `Tags/$count`: a Transformable, which no store asks inside) or names a
-  dynamic property kept in the entity is not pushed down: it is a
-  `filter()` here, over the scan with the rest of the filter, and the
-  Sort, Limit and Count above it run here too.
+  `Tags/$count`) is pushed down where the store asks inside one, in the
+  form `ODataStorePredicate` gives it. Where it does not, as for one that
+  names a dynamic property kept in the entity, it is a `filter()` here,
+  over the scan with the rest of the filter, and the Sort, Limit and
+  Count above it run here too.
 - **Store aggregate**: an Aggregate on a Store scan, where the store's
   grouping gives exactly what the in-memory one would.
 - **Store count**: Count of a Store scan.

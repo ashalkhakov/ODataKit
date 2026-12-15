@@ -142,9 +142,34 @@ static NSManagedObjectModel *OISMakeStaffModel(void)
 }
 @end
 
+// Whether a store asks its database inside a value, where the model says
+// how it is kept (an array's elements, a composite's coordinates): the SQL
+// stores of a FreeCoreData that has both. Apple's has none that does.
+static BOOL OISPairAsksInside(NSManagedObjectContext *context)
+{
+  NSPersistentStore *store = context.persistentStoreCoordinator.persistentStores.firstObject;
+  return NSClassFromString(@"NSCompositeAttributeDescription") && [store respondsToSelector:NSSelectorFromString(@"_answersFetchRequestInDatabase:")];
+}
+
+// A point's composite attribute: its latitude, longitude and altitude, each
+// a column; nil where this Core Data has no composite attributes.
+static NSAttributeDescription *OISPairComposite(NSString *name)
+{
+  Class composite = NSClassFromString(@"NSCompositeAttributeDescription");
+  if (!composite) return nil;
+  NSAttributeDescription *attribute = [[composite alloc] init];
+  attribute.name = name;
+  attribute.optional = YES;
+  NSMutableArray *elements = [NSMutableArray array];
+  for (NSString *element in @[ @"latitude", @"longitude", @"altitude" ]) [elements addObject:OISPairAttribute(element, NSDoubleAttributeType)];
+  [attribute setValue:elements forKey:@"elements"];
+  return attribute;
+}
+
 // Places, each where it is: a Transformable attribute holding an
-// ODataGeographyPoint, kept through its own transformer.
-static NSManagedObjectModel *OISPairPlacesModel(void)
+// ODataGeographyPoint, kept through its own transformer; or a composite
+// attribute of its coordinates (nil where there are none).
+static NSManagedObjectModel *OISPairPlacesModel(BOOL composite)
 {
   NSEntityDescription *place = [[NSEntityDescription alloc] init];
   place.name = @"Place";
@@ -152,8 +177,9 @@ static NSManagedObjectModel *OISPairPlacesModel(void)
   place.userInfo = @{ ODataUserInfoEntitySet: @"Places" };
   NSAttributeDescription *identifier = OISPairAttribute(@"id", NSInteger32AttributeType);
   identifier.userInfo = @{ @"OData.property": @"PlaceID", @"OData.key": @"YES" };
-  NSAttributeDescription *location = OISPairAttribute(@"location", NSTransformableAttributeType);
-  location.valueTransformerName = ODataGeographyPointTransformerName;
+  NSAttributeDescription *location = composite ? OISPairComposite(@"location") : OISPairAttribute(@"location", NSTransformableAttributeType);
+  if (!location) return nil;
+  if (!composite) location.valueTransformerName = ODataGeographyPointTransformerName;
   location.userInfo = @{ ODataUserInfoType: @"Edm.GeographyPoint" };
   place.properties = @[ identifier, OISPairAttribute(@"name", NSStringAttributeType), location ];
   NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
@@ -191,8 +217,9 @@ static NSInteger OISPairSend(ODataService *service, NSString *method, NSString *
 }
 
 // Notes, each with its lists: Transformable attributes holding arrays,
-// their OData.type a Collection(...).
-static NSManagedObjectModel *OISPairNotesModel(void)
+// their OData.type a Collection(...); marked, as FreeCoreData's SQL stores
+// want them to ask inside one (CDArrayElementType).
+static NSManagedObjectModel *OISPairNotesModel(BOOL marked)
 {
   NSEntityDescription *note = [[NSEntityDescription alloc] init];
   note.name = @"Note";
@@ -203,10 +230,13 @@ static NSManagedObjectModel *OISPairNotesModel(void)
   NSMutableArray *properties = [NSMutableArray arrayWithObjects:identifier, OISPairAttribute(@"title", NSStringAttributeType), nil];
   NSDictionary *lists = @{ @"tags": @"Collection(Edm.String)", @"scores": @"Collection(Edm.Int64)", @"ratios": @"Collection(Edm.Double)",
                            @"flags": @"Collection(Edm.Boolean)", @"dates": @"Collection(Edm.DateTimeOffset)" };
+  NSDictionary *kept = @{ @"tags": @"String", @"scores": @"Integer 64", @"ratios": @"Double", @"flags": @"Boolean", @"dates": @"Date" };
   for (NSString *name in [lists.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
     NSAttributeDescription *list = OISPairAttribute(name, NSTransformableAttributeType);
     list.valueTransformerName = @"NSSecureUnarchiveFromData";
-    list.userInfo = @{ @"OData.type": lists[name] };
+    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithDictionary:@{ @"OData.type": lists[name] }];
+    if (marked) info[@"CDArrayElementType"] = kept[name];
+    list.userInfo = info;
     [properties addObject:list];
   }
   note.properties = properties;
@@ -502,8 +532,18 @@ static NSManagedObjectModel *OISPairNotesModel(void)
 
 #pragma mark Cases
 
-// Points kept by every store and read back whole; geo.distance filters and
-// orders the same over each, since it is measured here.
+// What the service plans for a query: whether the store filters, and sorts.
+- (NSString *)planOf:(NSString *)query by:(ODataService *)service
+{
+  service.explains = YES;
+  id got = OISPairGET(service, [@"$explain/" stringByAppendingString:query]);
+  service.explains = NO;
+  return [got isKindOfClass:[NSDictionary class]] ? got[@"physical"] : [got description];
+}
+
+// Points kept by every store and read back whole, as an archive and as
+// coordinates; geo.distance filters and orders the same over each: measured
+// here, or by a store that keeps the coordinates and says it does.
 - (void)testGeographyPointsInEveryStore
 {
   NSString *seattle = @"geography'SRID=4326;POINT(-122.3321 47.6062)'";
@@ -511,38 +551,87 @@ static NSManagedObjectModel *OISPairNotesModel(void)
     @"$filter=geo.distance(Location, %@) lt 200000&$orderby=PlaceID": @[ @1, @3 ],
     @"$filter=geo.distance(Location, %@) gt 200000 and Name ne 'Sydney'&$orderby=PlaceID": @[ @2 ],
     @"$filter=geo.distance(Location, %@) eq null": @[ @4 ],
+    @"$filter=geo.distance(Location, %@) ne null and Name ne 'Sydney'&$orderby=PlaceID": @[ @1, @2, @3 ],
+    @"$filter=not (geo.distance(Location, %@) lt 200000)&$orderby=PlaceID": @[ @2, @4, @5 ],
+    @"$filter=geo.distance(Location, %@) lt 200000 or Name eq 'Nowhere'&$orderby=PlaceID": @[ @1, @3, @4 ],
+    @"$filter=geo.distance(Location, %@) ne 0&$orderby=PlaceID": @[ @2, @3, @4, @5 ],
+  };
+  NSDictionary *ranked = @{
     @"$filter=Location ne null&$orderby=geo.distance(Location, %@) desc": @[ @5, @2, @3, @1 ],
     @"$orderby=geo.distance(Location, %@)&$top=3": @[ @4, @1, @3 ],
+    @"$orderby=geo.distance(Location, %@)&$skip=1&$top=2": @[ @1, @3 ],
+    @"$filter=geo.distance(Location, %@) lt 300000&$orderby=geo.distance(Location, %@) desc,Name&$top=2": @[ @2, @3 ],
+    @"$orderby=Name desc,geo.distance(Location, %@)&$top=2": @[ @3, @5 ],
   };
-  for (NSString *storeType in [self storeTypes]) {
-    NSManagedObjectContext *context = [self contextForModel:OISPairPlacesModel() storeType:storeType];
-    ODataGeographyPoint *portland = [ODataGeographyPoint pointWithLatitude:45.5152 longitude:-122.6784 altitude:@15];
-    [self insert:@"Place" into:context values:@{ @"id": @1, @"name": @"Seattle", @"location": [ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321] }];
-    [self insert:@"Place" into:context values:@{ @"id": @2, @"name": @"Portland", @"location": portland }];
-    [self insert:@"Place" into:context values:@{ @"id": @3, @"name": @"Vancouver", @"location": [ODataGeographyPoint pointWithLatitude:49.2827 longitude:-123.1207] }];
-    [self insert:@"Place" into:context values:@{ @"id": @4, @"name": @"Nowhere" }];
-    [self insert:@"Place" into:context values:@{ @"id": @5, @"name": @"Sydney", @"location": [ODataGeographyPoint pointWithLatitude:-33.8688 longitude:151.2093] }];
-    NSError *error = nil;
-    XCTAssertTrue([context save:&error], @"%@: %@", storeType, error);
-    [context reset];
-    // From the store, not this context's objects.
-    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Place"];
-    fetch.predicate = [NSPredicate predicateWithFormat:@"id == 2"];
-    XCTAssertEqualObjects([[[context executeFetchRequest:fetch error:&error] firstObject] valueForKey:@"location"], portland, @"%@: %@", storeType, error);
-    [context reset];
+  for (NSNumber *composite in @[ @NO, @YES ]) {
+    NSManagedObjectModel *model = OISPairPlacesModel(composite.boolValue);
+    if (!model) continue;
+    for (NSString *storeType in [self storeTypes]) {
+#if defined(__APPLE__)
+      if (composite.boolValue && [storeType isEqualToString:NSInMemoryStoreType]) continue;  // it takes no composite attributes
+#endif
+      NSManagedObjectContext *context = [self contextForModel:model storeType:storeType];
+      NSString *how = [NSString stringWithFormat:@"%@, %@", storeType, composite.boolValue ? @"composite" : @"archived"];
+      ODataGeographyPoint *portland = [ODataGeographyPoint pointWithLatitude:45.5152 longitude:-122.6784 altitude:@15];
+      id (^kept)(ODataGeographyPoint *) = ^id(ODataGeographyPoint *point) { return composite.boolValue ? (id)point.coordinates : point; };
+      [self insert:@"Place" into:context values:@{ @"id": @1, @"name": @"Seattle", @"location": kept([ODataGeographyPoint pointWithLatitude:47.6062 longitude:-122.3321]) }];
+      [self insert:@"Place" into:context values:@{ @"id": @2, @"name": @"Portland", @"location": kept(portland) }];
+      [self insert:@"Place" into:context values:@{ @"id": @3, @"name": @"Vancouver", @"location": kept([ODataGeographyPoint pointWithLatitude:49.2827 longitude:-123.1207]) }];
+      [self insert:@"Place" into:context values:@{ @"id": @4, @"name": @"Nowhere" }];
+      [self insert:@"Place" into:context values:@{ @"id": @5, @"name": @"Sydney", @"location": kept([ODataGeographyPoint pointWithLatitude:-33.8688 longitude:151.2093]) }];
+      NSError *error = nil;
+      XCTAssertTrue([context save:&error], @"%@: %@", how, error);
+      [context reset];
+      // From the store, not this context's objects.
+      NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Place"];
+      fetch.predicate = [NSPredicate predicateWithFormat:@"id == 2"];
+      XCTAssertEqualObjects([[[context executeFetchRequest:fetch error:&error] firstObject] valueForKey:@"location"], kept(portland), @"%@: %@", how, error);
+      [context reset];
 
-    ODataService *service = [[ODataService alloc] initWithPersistentStoreCoordinator:context.persistentStoreCoordinator
-                                                                         serviceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
-    id two = OISPairGET(service, @"Places(2)");
-    XCTAssertTrue([two isKindOfClass:[NSDictionary class]], @"%@: %@", storeType, two);
-    if (![two isKindOfClass:[NSDictionary class]]) continue;
-    XCTAssertEqualObjects(two[@"Location"], (@{ @"type": @"Point", @"coordinates": @[ @(-122.6784), @45.5152, @15 ] }), @"%@", storeType);
-    for (NSString *format in expected) {
-      NSString *query = [format stringByReplacingOccurrencesOfString:@"%@" withString:seattle];
-      id got = OISPairGET(service, [NSString stringWithFormat:@"Places?%@&$select=PlaceID", query]);
-      XCTAssertTrue([got isKindOfClass:[NSDictionary class]], @"%@: %@ answered %@", storeType, query, got);
-      if (![got isKindOfClass:[NSDictionary class]]) continue;
-      XCTAssertEqualObjects([got[@"value"] valueForKey:@"PlaceID"], expected[format], @"%@: %@", storeType, query);
+      ODataService *service = [[ODataService alloc] initWithPersistentStoreCoordinator:context.persistentStoreCoordinator
+                                                                           serviceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
+      id two = OISPairGET(service, @"Places(2)");
+      XCTAssertTrue([two isKindOfClass:[NSDictionary class]], @"%@: %@", how, two);
+      if (![two isKindOfClass:[NSDictionary class]]) continue;
+      XCTAssertEqualObjects(two[@"Location"], (@{ @"type": @"Point", @"coordinates": @[ @(-122.6784), @45.5152, @15 ] }), @"%@", how);
+      BOOL asks = composite.boolValue && OISPairAsksInside(context);
+      for (NSDictionary *queries in @[ expected, ranked ]) {
+        for (NSString *format in queries) {
+          NSString *query = [[format stringByReplacingOccurrencesOfString:@"%@" withString:seattle] stringByAppendingString:@"&$select=PlaceID"];
+          id got = OISPairGET(service, [@"Places?" stringByAppendingString:query]);
+          XCTAssertTrue([got isKindOfClass:[NSDictionary class]], @"%@: %@ answered %@", how, query, got);
+          if (![got isKindOfClass:[NSDictionary class]]) continue;
+          XCTAssertEqualObjects([got[@"value"] valueForKey:@"PlaceID"], queries[format], @"%@: %@", how, query);
+          NSString *plan = [self planOf:[@"Places?" stringByAppendingString:query] by:service];
+          BOOL measures = [query rangeOfString:@"$filter=geo.distance"].location != NSNotFound || [query rangeOfString:@"not (geo"].location != NSNotFound;
+          XCTAssertEqual([plan rangeOfString:@"Apply filter"].location == NSNotFound, asks || !measures, @"%@: %@: %@", how, query, plan);
+          // A page in that order (all are: the service's is 1000): the SQL
+          // stores that shape such a fetch.
+          BOOL ranks = asks && ![storeType isEqualToString:NSSQLiteStoreType];
+          if (queries == ranked) XCTAssertEqual([plan rangeOfString:@"Apply orderby"].location == NSNotFound, ranks, @"%@: %@: %@", how, query, plan);
+        }
+      }
+      // Pages by distance, each the next of them.
+      service.maxPageSize = 2;
+      NSMutableArray *paged = [NSMutableArray array];
+      NSString *next = [NSString stringWithFormat:@"Places?$orderby=geo.distance(Location, %@)&$select=PlaceID&$count=true", seattle];
+      for (NSUInteger page = 0; next && page < 5; page++) {
+        id got = OISPairGET(service, next);
+        XCTAssertTrue([got isKindOfClass:[NSDictionary class]], @"%@: %@ answered %@", how, next, got);
+        if (![got isKindOfClass:[NSDictionary class]]) break;
+        XCTAssertEqualObjects(got[@"@odata.count"], @5, @"%@", how);
+        [paged addObjectsFromArray:[got[@"value"] valueForKey:@"PlaceID"]];
+        next = [[got[@"@odata.nextLink"] stringByRemovingPercentEncoding] stringByReplacingOccurrencesOfString:@"http://example.test/odata/" withString:@""];
+      }
+      XCTAssertEqualObjects(paged, (@[ @4, @1, @3, @2, @5 ]), @"%@", how);
+      // Written by a request, and taken away.
+      NSDictionary *moved = @{ @"Location": @{ @"type": @"Point", @"coordinates": @[ @(-122.5), @47.5 ] } };
+      XCTAssertEqual(OISPairSend(service, @"PATCH", @"Places(5)", moved), 204, @"%@", how);
+      XCTAssertEqualObjects(OISPairGET(service, @"Places(5)")[@"Location"], moved[@"Location"], @"%@", how);
+      XCTAssertEqual(OISPairSend(service, @"PATCH", @"Places(5)", @{ @"Location": [NSNull null] }), 204, @"%@", how);
+      XCTAssertEqualObjects(OISPairGET(service, @"Places(5)")[@"Location"], [NSNull null], @"%@", how);
+      id none = OISPairGET(service, @"Places?$filter=Location eq null&$orderby=PlaceID&$select=PlaceID");
+      XCTAssertEqualObjects([none isKindOfClass:[NSDictionary class]] ? [none[@"value"] valueForKey:@"PlaceID"] : none, (@[ @4, @5 ]), @"%@", how);
     }
   }
 }
@@ -909,11 +998,12 @@ static id OISWithoutETags(id json)
 
 // An attribute's collection of values (a Transformable holding an array),
 // in every store: written and read through the service as an array, and
-// asked with any, all and $count, which no store evaluates: each gives the
-// rows the rest of the filter allows, and the service the same answer
-// over all of them.
+// asked with any, all and $count. A store that keeps the elements where it
+// can ask them, and says it does, answers; over any other the service gives
+// the same answer, over the rows the rest of the filter allows.
 - (void)testCollectionsOfValuesInEveryStore
 {
+  NSNull *none = [NSNull null];
   NSArray *rows = @[
     @{ @"NoteID": @1, @"Title": @"one", @"Tags": @[ @"a", @"b" ], @"Scores": @[ @1, @2, @3 ], @"Ratios": @[ @0.5 ], @"Flags": @[ @YES ],
        @"Dates": @[ @"2024-01-01T00:00:00Z" ] },
@@ -922,44 +1012,91 @@ static id OISWithoutETags(id json)
     @{ @"NoteID": @3, @"Title": @"three", @"Tags": @[], @"Scores": @[], @"Ratios": @[], @"Flags": @[], @"Dates": @[] },
     @{ @"NoteID": @4, @"Title": @"four" },
     @{ @"NoteID": @5, @"Title": @"five", @"Tags": @[ @"c", @"a" ], @"Scores": @[ @3, @30 ] },
+    @{ @"NoteID": @6, @"Title": @"six", @"Tags": @[ none, @"abc" ], @"Scores": @[ none ], @"Ratios": @[ none, @9.5 ], @"Flags": @[ @YES, none ],
+       @"Dates": @[ none, @"2020-01-01T00:00:00Z" ] },
   ];
   NSDictionary *expected = @{
     @"Tags/any(t:t eq 'a')": @[ @1, @5 ],
+    @"not Tags/any(t:t eq 'a')": @[ @2, @3, @4, @6 ],
     @"Tags/any(t:t eq 'b') and Title ne 'two'": @[ @1 ],
+    @"Tags/any(t:t eq 'b') or Title eq 'four'": @[ @1, @2, @4 ],
+    @"Tags/any()": @[ @1, @2, @5, @6 ],
     @"not Tags/any()": @[ @3, @4 ],
-    @"Tags/all(t:t ne 'b')": @[ @3, @4, @5 ],
-    @"Tags/$count eq 2": @[ @1, @5 ],
+    @"Tags/all(t:t ne 'b')": @[ @3, @4, @5, @6 ],
+    @"Tags/any(t:t ne 'b')": @[ @1, @5, @6 ],
+    @"Tags/all(t:t eq 'b')": @[ @2, @3, @4 ],
+    @"not Tags/all(t:t eq 'b')": @[ @1, @5, @6 ],
+    @"Tags/any(t:startswith(t,'ab'))": @[ @6 ],
+    @"Tags/any(t:tolower(t) eq 'a')": @[ @1, @5 ],
+    @"Tags/any(t:t in ('c','abc'))": @[ @5, @6 ],
+    @"Tags/all(t:t in ('a','b'))": @[ @1, @2, @3, @4 ],
+    @"Tags/any(t:t eq null)": @[ @6 ],
+    @"Tags/all(t:t ne null)": @[ @1, @2, @3, @4, @5 ],
+    @"Tags/$count eq 2": @[ @1, @5, @6 ],
+    @"Tags/$count lt 2": @[ @2, @3, @4 ],
+    @"not (Tags/$count ge 1)": @[ @3, @4 ],
+    @"Tags/$count($filter=$this eq 'a' or $this eq 'b') eq 2": @[ @1 ],
     @"Scores/any(s:s gt 5)": @[ @2, @5 ],
     @"Scores/all(s:s lt 5)": @[ @1, @3, @4 ],
-    @"Ratios/any(r:r ge 2.5)": @[ @2 ],
-    @"Flags/any(f:f eq true)": @[ @1 ],
+    @"Scores/all(s:s ge 1 and s le 10)": @[ @1, @2, @3, @4 ],
+    @"Scores/any(s:not (s ge 5))": @[ @1, @5, @6 ],
+    @"Ratios/any(r:r ge 2.5)": @[ @2, @6 ],
+    @"Ratios/all(r:r lt 5)": @[ @1, @2, @3, @4, @5 ],
+    @"Flags/any(f:f eq true)": @[ @1, @6 ],
+    @"Flags/any(f:f eq false)": @[ @2 ],
+    @"Flags/all(f:f eq true)": @[ @1, @3, @4, @5 ],
     @"Dates/any(d:d gt 2025-01-01T00:00:00Z)": @[ @2 ],
+    @"Dates/all(d:d gt 2023-01-01T00:00:00Z)": @[ @1, @2, @3, @4, @5 ],
   };
-  for (NSString *storeType in [self storeTypes]) {
-    NSManagedObjectContext *context = [self contextForModel:OISPairNotesModel() storeType:storeType];
-    ODataService *service = [[ODataService alloc] initWithPersistentStoreCoordinator:context.persistentStoreCoordinator
-                                                                         serviceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
-    for (NSDictionary *row in rows) XCTAssertEqual(OISPairSend(service, @"POST", @"Notes", row), 201, @"%@: %@", storeType, row);
-    for (NSString *filter in expected) {
-      id got = OISPairGET(service, [NSString stringWithFormat:@"Notes?$filter=%@&$orderby=NoteID&$select=NoteID", filter]);
-      XCTAssertTrue([got isKindOfClass:[NSDictionary class]], @"%@: %@ answered %@", storeType, filter, got);
-      if (![got isKindOfClass:[NSDictionary class]]) continue;
-      XCTAssertEqualObjects([got[@"value"] valueForKey:@"NoteID"], expected[filter], @"%@: %@", storeType, filter);
+  for (NSNumber *marked in @[ @NO, @YES ]) {
+    for (NSString *storeType in [self storeTypes]) {
+      NSManagedObjectContext *context = [self contextForModel:OISPairNotesModel(marked.boolValue) storeType:storeType];
+      NSString *how = [NSString stringWithFormat:@"%@%@", storeType, marked.boolValue ? @", marked" : @""];
+      BOOL asks = marked.boolValue && OISPairAsksInside(context);
+      ODataService *service = [[ODataService alloc] initWithPersistentStoreCoordinator:context.persistentStoreCoordinator
+                                                                           serviceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
+      for (NSDictionary *row in rows) XCTAssertEqual(OISPairSend(service, @"POST", @"Notes", row), 201, @"%@: %@", how, row);
+      for (NSString *filter in expected) {
+        NSString *query = [NSString stringWithFormat:@"Notes?$filter=%@&$orderby=NoteID&$select=NoteID", filter];
+        id got = OISPairGET(service, query);
+        XCTAssertTrue([got isKindOfClass:[NSDictionary class]], @"%@: %@ answered %@", how, filter, got);
+        if (![got isKindOfClass:[NSDictionary class]]) continue;
+        XCTAssertEqualObjects([got[@"value"] valueForKey:@"NoteID"], expected[filter], @"%@: %@", how, filter);
+        NSString *plan = [self planOf:query by:service];
+        XCTAssertEqual([plan rangeOfString:@"Apply filter"].location == NSNotFound, asks, @"%@: %@: %@", how, filter, plan);
+      }
+      // As they were written, from the store (not this context's objects).
+      id two = OISPairGET(service, @"Notes(2)");
+      XCTAssertTrue([two isKindOfClass:[NSDictionary class]], @"%@: %@", how, two);
+      if (![two isKindOfClass:[NSDictionary class]]) continue;
+      for (NSString *name in @[ @"Tags", @"Scores", @"Ratios", @"Flags", @"Dates" ]) {
+        XCTAssertEqualObjects(two[name], rows[1][name], @"%@: %@", how, name);
+      }
+      XCTAssertEqual(OISPairSend(service, @"PATCH", @"Notes(2)", (@{ @"Tags": @[ @"b", @"z" ], @"Scores": @[] })), 204, @"%@", how);
+      XCTAssertEqual(OISPairSend(service, @"PATCH", @"Notes(2)", (@{ @"Scores": @[ @"many" ] })), 400, @"%@", how);
+      id counted = OISPairGET(service, @"Notes?$filter=Tags/any(t:t eq 'z') or Scores/$count eq 0&$count=true&$top=1&$orderby=NoteID desc&$select=NoteID");
+      XCTAssertTrue([counted isKindOfClass:[NSDictionary class]], @"%@: %@", how, counted);
+      if (![counted isKindOfClass:[NSDictionary class]]) continue;
+      XCTAssertEqualObjects(counted[@"@odata.count"], @3, @"%@", how);
+      XCTAssertEqualObjects([counted[@"value"] valueForKey:@"NoteID"], (@[ @4 ]), @"%@", how);
+
+      // What the store answers is bounded by no rows in memory, is asked in
+      // a path too, and is read a page at a time by its key.
+      service.maxRowsInMemory = 2;
+      id few = OISPairGET(service, @"Notes?$filter=Tags/any(t:t eq 'a')&$orderby=NoteID&$select=NoteID");
+      id path = OISPairGET(service, @"Notes/$filter(Tags/any(t:t eq 'a'))?$orderby=NoteID&$select=NoteID");
+      XCTAssertEqual([few isKindOfClass:[NSDictionary class]], asks, @"%@: %@", how, few);
+      XCTAssertEqual([path isKindOfClass:[NSDictionary class]], asks, @"%@: %@", how, path);
+      if (!asks) continue;
+      XCTAssertEqualObjects([few[@"value"] valueForKey:@"NoteID"], (@[ @1, @5 ]), @"%@", how);
+      XCTAssertEqualObjects([path[@"value"] valueForKey:@"NoteID"], (@[ @1, @5 ]), @"%@", how);
+      service.maxPageSize = 1;
+      id first = OISPairGET(service, @"Notes?$filter=Tags/any(t:t eq 'a')&$select=NoteID");
+      XCTAssertTrue([first[@"@odata.nextLink"] rangeOfString:@"skiptoken=k"].location != NSNotFound, @"%@: %@", how, first);
+      NSString *next = [[first[@"@odata.nextLink"] stringByRemovingPercentEncoding] stringByReplacingOccurrencesOfString:@"http://example.test/odata/" withString:@""];
+      id second = OISPairGET(service, next);
+      XCTAssertEqualObjects([second isKindOfClass:[NSDictionary class]] ? [second[@"value"] valueForKey:@"NoteID"] : second, (@[ @5 ]), @"%@", how);
     }
-    // As they were written, from the store (not this context's objects).
-    id two = OISPairGET(service, @"Notes(2)");
-    XCTAssertTrue([two isKindOfClass:[NSDictionary class]], @"%@: %@", storeType, two);
-    if (![two isKindOfClass:[NSDictionary class]]) continue;
-    for (NSString *name in @[ @"Tags", @"Scores", @"Ratios", @"Flags", @"Dates" ]) {
-      XCTAssertEqualObjects(two[name], rows[1][name], @"%@: %@", storeType, name);
-    }
-    XCTAssertEqual(OISPairSend(service, @"PATCH", @"Notes(2)", (@{ @"Tags": @[ @"b", @"z" ], @"Scores": @[] })), 204, @"%@", storeType);
-    XCTAssertEqual(OISPairSend(service, @"PATCH", @"Notes(2)", (@{ @"Scores": @[ @"many" ] })), 400, @"%@", storeType);
-    id counted = OISPairGET(service, @"Notes?$filter=Tags/any(t:t eq 'z') or Scores/$count eq 0&$count=true&$top=1&$orderby=NoteID desc&$select=NoteID");
-    XCTAssertTrue([counted isKindOfClass:[NSDictionary class]], @"%@: %@", storeType, counted);
-    if (![counted isKindOfClass:[NSDictionary class]]) continue;
-    XCTAssertEqualObjects(counted[@"@odata.count"], @3, @"%@", storeType);
-    XCTAssertEqualObjects([counted[@"value"] valueForKey:@"NoteID"], (@[ @4 ]), @"%@", storeType);
   }
 }
 

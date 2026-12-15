@@ -5,6 +5,7 @@
 #import "ODataError.h"
 #import "ODataValue.h"
 #import "ODataGeographyPoint.h"
+#import "OISValuesExpression.h"
 #import <ODataKit/ODataApply.h>
 #import <ODataKit/ODataRegex.h>
 #include <math.h>
@@ -60,22 +61,13 @@ typedef NS_ENUM(NSInteger, OISTermKind) {
 @implementation OISTerm
 @end
 
-// An attribute's collection of values, as an array whatever the attribute
-// holds: none for nil (OData has no null collection, Part 3 section 7.2.1:
-// an attribute never given one is the empty one), so that counting it, and
-// a SUBQUERY over it, never meet nil. Evaluated in memory only: no store
-// reads inside a Transformable.
-@interface OISValuesExpression : NSExpression
-@property (nonatomic, strong) NSExpression *source;
-+ (instancetype)valuesOf:(NSExpression *)source;
-@end
-
 @implementation OISValuesExpression
 
-+ (instancetype)valuesOf:(NSExpression *)source
++ (instancetype)valuesOf:(NSExpression *)source elementType:(NSString *)elementTypeName
 {
   OISValuesExpression *e = [[self alloc] initWithExpressionType:NSFunctionExpressionType];
   e.source = source;
+  e.elementTypeName = elementTypeName;
   return e;
 }
 
@@ -246,7 +238,8 @@ static NSPredicate *OISCompare(NSExpression *left, NSPredicateOperatorType type,
 @property (nonatomic, strong, nullable) id userInfo;
 @property (nonatomic) BOOL sorting;
 // What was built reads inside a collection of values, or measures a
-// distance: memory's to evaluate, no store's.
+// distance: memory's to evaluate, unless a store takes it as
+// ODataStorePredicate says it.
 @property (nonatomic) BOOL readsValues;
 // $compute's names, and how deep one stands for another.
 @property (nonatomic, copy) NSDictionary<NSString *, ODataExpression *> *computed;
@@ -791,15 +784,21 @@ static BOOL OISIsIntegerType(NSAttributeType type)
       ? OISElementTypeName([self.mapper.values typeNameOfAttribute:held]) : nil;
   if (elements) {
     // A collection of values (Tags, a Collection(Edm.String)): an array in
-    // a Transformable, which any, all and $count read here, in memory.
+    // a Transformable, which any, all and $count read here, in memory; for
+    // a store that reads inside one, ODataStorePredicate says it again.
     t.kind = OISTermCollection;
     t.elementTypeName = elements;
-    t.expression = [OISValuesExpression valuesOf:[self pathExpression:t]];
+    t.expression = [OISValuesExpression valuesOf:[self pathExpression:t] elementType:elements];
     self.readsValues = YES;
   } else if (held) {
     t.kind = OISTermValue;
     t.attribute = held;
-    if (t.attribute.isOptional || base.keyPath) t.nullables = @[ [self pathExpression:t] ];
+    if ([ODataGeographyPoint isKeptInCompositeAttribute:held] && [self.mapper.values edmTypeOfAttribute:held] == ODataEdmGeographyPoint) {
+      // A point kept as its coordinates: it is there where they are.
+      t.nullables = [self coordinatesOf:t];
+    } else if (t.attribute.isOptional || base.keyPath) {
+      t.nullables = @[ [self pathExpression:t] ];
+    }
   } else {
     NSRelationshipDescription *relationship = (NSRelationshipDescription *)property;
     t.kind = relationship.isToMany ? OISTermCollection : OISTermEntity;
@@ -816,6 +815,32 @@ static BOOL OISIsIntegerType(NSAttributeType type)
     }
   }
   return t;
+}
+
+// The latitude and the longitude of a point kept in a composite attribute:
+// columns of their own, which every store compares.
+- (NSArray<NSExpression *> *)coordinatesOf:(OISTerm *)point
+{
+  NSMutableArray *coordinates = [NSMutableArray array];
+  for (NSString *name in @[ @"latitude", @"longitude" ]) {
+    OISTerm *t = [[OISTerm alloc] init];
+    t.variable = point.variable;
+    t.keyPath = [NSString stringWithFormat:@"%@.%@", point.keyPath, name];
+    [coordinates addObject:[self pathExpression:t]];
+  }
+  return coordinates;
+}
+
+// Such a point compared with null: there is none where a coordinate is
+// missing. (A composite compared whole is no store's to answer.)
+- (NSPredicate *)point:(OISTerm *)point isNull:(BOOL)null
+{
+  NSMutableArray *tests = [NSMutableArray array];
+  for (NSExpression *coordinate in [self coordinatesOf:point]) {
+    [tests addObject:OISCompare(coordinate, null ? NSEqualToPredicateOperatorType : NSNotEqualToPredicateOperatorType,
+                                [NSExpression expressionForConstantValue:nil], 0)];
+  }
+  return null ? [NSCompoundPredicate orPredicateWithSubpredicates:tests] : [NSCompoundPredicate andPredicateWithSubpredicates:tests];
 }
 
 - (OISTerm *)arithmetic:(NSString *)op left:(ODataExpression *)left right:(ODataExpression *)right negate:(BOOL)negate
@@ -918,8 +943,8 @@ static BOOL OISIsIntegerType(NSAttributeType type)
 // geo.distance(a, b): the great circle between two points, in metres;
 // each a point attribute (an Edm.GeographyPoint) or a literal
 // (geography'SRID=4326;POINT(longitude latitude)'). A number like any
-// other, but measured in memory: no store measures a great circle, so the
-// service keeps a filter or an order that asks it to itself.
+// other, but measured in memory: only a store that keeps a point as its
+// coordinates can measure it too, as ODataStorePredicate asks it.
 - (OISTerm *)distanceTerm:(ODataExpression *)e
 {
   NSArray<ODataExpression *> *args = e.arguments ?: @[];
@@ -952,7 +977,7 @@ static BOOL OISIsIntegerType(NSAttributeType type)
   t.expression = [ODataGeoDistanceExpression expressionForDistanceFrom:points[0] to:points[1]];
   t.computed = YES;
   t.number = YES;
-  self.readsValues = YES;  // measured over objects read: no store does
+  self.readsValues = YES;  // measured over objects read
   t.guard = guard;
   t.nullables = nullables;
   t.wireName = e.description;
@@ -1307,6 +1332,10 @@ static NSDecimalNumber *OISFraction(ODataExpression *literal)
   }
   if (l.stepFunction || r.stepFunction) {
     return [self unsupported:[NSString stringWithFormat:@"%@() but compared with a literal", l.stepFunction ?: r.stepFunction]];
+  }
+  if (againstNull && l.kind == OISTermValue && !l.expression && l.keyPath && (type == NSEqualToPredicateOperatorType || type == NSNotEqualToPredicateOperatorType) &&
+      [ODataGeographyPoint isKeptInCompositeAttribute:l.attribute]) {
+    return [self guarded:[self point:l isNull:type == NSEqualToPredicateOperatorType] terms:@[ l ] whenNull:whenNull];
   }
   NSPredicate *comparison = [self comparison:type left:l right:r];
   if (!againstNull && l.kind == OISTermValue) comparison = [self nullSafe:comparison terms:@[ l, r ] type:type];

@@ -19,6 +19,7 @@
 #import "ODataPropertyMapper.h"
 #import "ODataExpression.h"
 #import "ODataPredicateBuilder.h"
+#import "ODataStorePredicate.h"
 #import "ODataRegex.h"
 #import "ODataApply.h"
 #import "ODataCSDL.h"

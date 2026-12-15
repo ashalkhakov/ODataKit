@@ -185,8 +185,11 @@ At a glance, how each Core Data idea becomes OData and what runs where:
   has no such comparison; a predicate the service cannot filter by is an
   error, not a silent in-memory filter.
 - **Server**: `$apply` beyond filters, and ordering by a computed value, run in
-  the service's memory (bounded by `maxRowsInMemory`); the rest runs in the
-  store.
+  the service's memory (bounded by `maxRowsInMemory`). So do filters inside
+  an array and by distance on Apple's Core Data; FreeCoreData's SQL stores
+  answer those themselves once
+  [the model is marked](docs/how-it-works.md#filters-inside-arrays-and-by-distance).
+  The rest runs in the store.
 - **XML (Atom)** payloads are not spoken; JSON only.
 - **GNUstep** needs the patched stack from
   [gnustep-patches](https://github.com/ashalkhakov/gnustep-patches) and

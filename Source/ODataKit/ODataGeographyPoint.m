@@ -148,6 +148,52 @@ static NSString *OISCoordinateText(double value)
   return @{ @"type": @"Point", @"coordinates": coordinates };
 }
 
+#pragma mark Coordinates, as a composite attribute keeps them
+
+// The composite attribute's elements by name: none for another attribute.
+// By number and by key, as neither is in every Core Data this builds on.
+static NSDictionary<NSString *, NSAttributeDescription *> *OISElementsOf(NSAttributeDescription *attribute)
+{
+  static const NSUInteger composite = 2100;  // NSCompositeAttributeType
+  if (![attribute isKindOfClass:[NSAttributeDescription class]] || (NSUInteger)attribute.attributeType != composite) return nil;
+  if (![attribute respondsToSelector:NSSelectorFromString(@"elements")]) return nil;
+  NSMutableDictionary *elements = [NSMutableDictionary dictionary];
+  for (NSAttributeDescription *element in [attribute valueForKey:@"elements"]) elements[element.name] = element;
+  return elements;
+}
+
+static BOOL OISIsReal(NSAttributeDescription *attribute)
+{
+  return attribute.attributeType == NSDoubleAttributeType || attribute.attributeType == NSFloatAttributeType;
+}
+
++ (BOOL)isKeptInCompositeAttribute:(NSAttributeDescription *)attribute
+{
+  NSDictionary *elements = OISElementsOf(attribute);
+  return OISIsReal(elements[@"latitude"]) && OISIsReal(elements[@"longitude"]);
+}
+
++ (BOOL)altitudeIsKeptInCompositeAttribute:(NSAttributeDescription *)attribute
+{
+  return OISElementsOf(attribute)[@"altitude"] != nil;
+}
+
++ (instancetype)pointWithCoordinates:(NSDictionary *)coordinates
+{
+  if (![coordinates isKindOfClass:[NSDictionary class]]) return nil;
+  id latitude = coordinates[@"latitude"], longitude = coordinates[@"longitude"], altitude = coordinates[@"altitude"];
+  if (!OISIsNumber(latitude) || !OISIsNumber(longitude)) return nil;
+  if (![self hasLatitude:[latitude doubleValue] longitude:[longitude doubleValue]]) return nil;
+  return [[self alloc] initWithLatitude:[latitude doubleValue] longitude:[longitude doubleValue] altitude:OISIsNumber(altitude) ? altitude : nil];
+}
+
+- (NSDictionary *)coordinates
+{
+  NSMutableDictionary *coordinates = [NSMutableDictionary dictionaryWithDictionary:@{ @"latitude": @(_latitude), @"longitude": @(_longitude) }];
+  if (_altitude) coordinates[@"altitude"] = _altitude;
+  return coordinates;
+}
+
 #pragma mark Well-known text
 
 + (instancetype)pointWithWellKnownText:(NSString *)text
@@ -313,12 +359,19 @@ static NSString *OISCoordinateText(double value)
   return self.description;
 }
 
+// An end's point: a point, or the coordinates a composite attribute keeps.
+- (ODataGeographyPoint *)pointAt:(NSExpression *)end object:(id)object context:(NSMutableDictionary *)context
+{
+  id value = [end expressionValueWithObject:object context:context];
+  if ([value isKindOfClass:[ODataGeographyPoint class]]) return value;
+  return [ODataGeographyPoint pointWithCoordinates:value];
+}
+
 - (id)expressionValueWithObject:(id)object context:(NSMutableDictionary *)context
 {
-  id from = [self.from expressionValueWithObject:object context:context];
-  id to = [self.to expressionValueWithObject:object context:context];
-  if (![from isKindOfClass:[ODataGeographyPoint class]] || ![to isKindOfClass:[ODataGeographyPoint class]]) return nil;
-  return @([(ODataGeographyPoint *)from distanceToPoint:to]);
+  ODataGeographyPoint *from = [self pointAt:self.from object:object context:context];
+  ODataGeographyPoint *to = [self pointAt:self.to object:object context:context];
+  return from && to ? @([from distanceToPoint:to]) : nil;
 }
 
 @end

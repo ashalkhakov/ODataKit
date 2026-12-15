@@ -6,6 +6,7 @@
 
 #import "ODataServiceInternal.h"
 #import "OISPlan.h"
+#import <ODataKit/ODataStorePredicate.h>
 
 // How many parents one fetch of their members names (an IN list of bound
 // parameters, which SQLite and FreeCoreData's SQL stores limit).
@@ -80,8 +81,7 @@ static BOOL OISAsksDistance(ODataExpression *e, NSDictionary *computed, NSIntege
 @implementation OISServiceCall (Plan)
 
 // Filters split: what the store evaluates, and what is evaluated here
-// (conjuncts naming dynamic properties it cannot filter by, or asking
-// geo.distance). NO when all go to the store.
+// (filterIsForMemory:...'s conjuncts). NO when all go to the store.
 - (BOOL)splitFilters:(NSArray<ODataExpression *> *)filters entity:(NSEntityDescription *)entity computed:(NSDictionary *)computed
                store:(NSMutableArray *)store here:(NSMutableArray *)here
 {
@@ -99,21 +99,73 @@ static BOOL OISAsksDistance(ODataExpression *e, NSDictionary *computed, NSIntege
 // dynamic property the store cannot filter by (kept in a Transformable,
 // see -[ODataEntitySetHandler storeFiltersDynamicProperties]), or reads
 // inside a collection of values (any, all or $count of an attribute
-// holding an array, a Transformable too), or asks geo.distance, which no
-// store measures.
+// holding an array) or asks geo.distance, and the store does not answer
+// that (storesAnswer:...).
 - (BOOL)filterIsForMemory:(ODataExpression *)filter entity:(NSEntityDescription *)entity computed:(NSDictionary *)computed
 {
   if (!filter) return NO;
-  if (OISAsksDistance(filter, computed ?: @{}, 0)) return YES;
   ODataEntitySetHandler *handler = [self.service handlerForEntity:entity];
   if (handler.isOpenType && !handler.storeFiltersDynamicProperties && OISNamesUndeclared(filter, entity, self.mapper, computed ?: @{})) return YES;
+  if (OISAsksDistance(filter, computed ?: @{}, 0)) return ![self storesAnswer:filter entity:entity computed:computed];
   // Only a lambda or a $count reads a collection, in the filter or in what
   // a $compute name stands for: nothing else is asked.
   NSArray *collections = [filter partsPassingTest:^BOOL(ODataExpression *part) {
     return part.kind == ODataExpressionLambda || part.kind == ODataExpressionCount;
   }];
   if (!collections.count && !computed.count) return NO;
-  return [self.predicates expressionIsForMemory:OISPlanningStandIns(filter) entity:entity aliases:self.request.options.aliases computed:computed];
+  if (![self.predicates expressionIsForMemory:OISPlanningStandIns(filter) entity:entity aliases:self.request.options.aliases computed:computed]) return NO;
+  return ![self storesAnswer:filter entity:entity computed:computed];
+}
+
+// Whether the rows a handler answers with are the stores', as they answer
+// them: not those of one that overrides how they are fetched, which has a
+// plain filter to read by, as ever.
+- (BOOL)rowsAreTheStoresOf:(NSEntityDescription *)entity
+{
+  Class base = [ODataEntitySetHandler class], handler = [[self.service handlerForEntity:entity] class];
+  SEL asked[] = { @selector(objectsForFetchRequest:request:reply:), @selector(countForFetchRequest:request:reply:),
+                  @selector(groupedRowsForFetchRequest:request:reply:) };
+  for (NSUInteger i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
+    if ([handler instanceMethodForSelector:asked[i]] != [base instanceMethodForSelector:asked[i]]) return NO;
+  }
+  return YES;
+}
+
+// Whether every store says it answers a fetch whole in its database.
+// FreeCoreData's SQL stores can be asked; one that cannot (Apple's, or
+// another kind) evaluates what it has no SQL for over objects, or refuses
+// it, so it is not handed it.
+static BOOL OISStoresAnswer(NSManagedObjectContext *context, NSFetchRequest *fetch)
+{
+  SEL ask = NSSelectorFromString(@"_answersFetchRequestInDatabase:");
+  NSArray *stores = context.persistentStoreCoordinator.persistentStores;
+  for (NSPersistentStore *store in stores) {
+    if (![store respondsToSelector:ask]) return NO;
+    BOOL (*answers)(id, SEL, id) = (BOOL (*)(id, SEL, id))[store methodForSelector:ask];
+    if (!answers(store, ask, fetch)) return NO;
+  }
+  return stores.count > 0;
+}
+
+// Whether the stores answer a filter that reads inside values. One over a
+// date's span, not read yet, is not asked about.
+- (BOOL)storesAnswer:(ODataExpression *)filter entity:(NSEntityDescription *)entity computed:(NSDictionary *)computed
+{
+  if (![self rowsAreTheStoresOf:entity]) return NO;
+  NSPredicate *predicate = [self.predicates predicateForExpression:OISPlanningStandIns(filter) entity:entity aliases:self.request.options.aliases
+                                                          computed:computed spans:nil error:NULL];
+  if (predicate) predicate = [ODataStorePredicate storePredicateForPredicate:predicate entity:entity];
+  if (!predicate) return NO;
+  NSFetchRequest *fetch = [[NSFetchRequest alloc] init];
+  fetch.entity = entity;
+  fetch.predicate = predicate;
+  return OISStoresAnswer(self.request.context, fetch);
+}
+
+- (NSPredicate *)storePredicateOf:(NSPredicate *)predicate entity:(NSEntityDescription *)entity
+{
+  if (![ODataStorePredicate predicateReadsInsideValues:predicate]) return predicate;
+  return [ODataStorePredicate storePredicateForPredicate:predicate entity:entity] ?: predicate;
 }
 
 #pragma mark - Planning
@@ -391,6 +443,15 @@ static void OISAddFilters(NSArray<ODataApplyTransformation *> *transformations, 
   // One more than the page, to know whether there is a next one.
   NSUInteger fetchLimit = 0;
   if (limit != NSUIntegerMax) fetchLimit = limit < remaining ? limit + 1 : limit;
+
+  // By distance, and a page of them: the store's, where it ranks by it.
+  if (here && !memory && fetchLimit && !plan.closures.count && !plan.spans.count && !OISTheseOfOrder(options).count) {
+    scan.order = options.orderBy;
+    scan.ranked = [self storesRank:scan];
+    if (self.done) return nil;
+    if (scan.ranked) here = NO;
+    else scan.order = @[];
+  }
 
   OISPlanNode *root = scan;
   OISPlanNode *filtered = scan;
@@ -1090,6 +1151,9 @@ static NSEntityDescription *OISEntityUnder(OISPlanNode *node)
 - (id)answerFor:(NSString *)key ask:(OISStoreAsk)ask fetch:(NSFetchRequest *)fetch handler:(ODataEntitySetHandler *)handler
 {
   ODataEntitySetHandler *asked = handler ?: self.handler;
+  // What reads inside a collection of values, or measures, as the store
+  // takes it: it is here because the store said it does.
+  if (fetch.predicate) fetch.predicate = [self storePredicateOf:fetch.predicate entity:asked.entity];
   // Timed and traced only when it is asked, not when it is known.
   OTSpan *span = nil;
   if (!self.planMemo[key] && !self.planPending && !self.done) {
@@ -1305,6 +1369,99 @@ static const NSUInteger OISRowsForAPageOfBytes = 1000;
   return fetch;
 }
 
+#pragma mark - By distance
+
+// The fetch that ranks a scan's rows: their keys, and how far each is, in
+// the scan's order and then by key. A store sorts by what it selects, so
+// each thing sorted by is selected. nil for an order with anything else
+// computed in it.
+- (NSFetchRequest *)rankingOf:(OISPlanNode *)node predicate:(NSPredicate *)predicate
+{
+  NSMutableArray *selected = [NSMutableArray array], *sort = [NSMutableArray array];
+  for (ODataOrderItem *item in node.order) {
+    BOOL computed = NO;
+    NSSortDescriptor *descriptor = [self.predicates sortDescriptorsForOrderBy:@[ item ] entity:node.entity computed:node.computed
+                                                                     inMemory:&computed error:NULL].firstObject;
+    if (!descriptor) return nil;
+    if (!computed) {
+      if (![selected containsObject:descriptor.key]) [selected addObject:descriptor.key];
+      [sort addObject:descriptor];
+      continue;
+    }
+    NSExpression *value = [self.predicates valueExpressionForExpression:item.expression entity:node.entity aliases:nil computed:node.computed error:NULL];
+    NSExpressionDescription *distance = [[NSExpressionDescription alloc] init];
+    distance.name = [NSString stringWithFormat:@"odata_distance%lu", (unsigned long)sort.count];
+    distance.expression = value ? [ODataStorePredicate storeExpressionForDistance:value entity:node.entity] : nil;
+    distance.expressionResultType = NSDoubleAttributeType;
+    if (!distance.expression) return nil;
+    [selected addObject:distance];
+    [sort addObject:[NSSortDescriptor sortDescriptorWithKey:distance.name ascending:!item.descending]];
+  }
+  for (NSSortDescriptor *key in [self keyOrderOf:node.entity]) {
+    if ([selected containsObject:key.key]) continue;
+    [selected addObject:key.key];
+    [sort addObject:key];
+  }
+  NSFetchRequest *fetch = [[NSFetchRequest alloc] init];
+  fetch.entity = node.entity;
+  fetch.predicate = [self storePredicateOf:predicate entity:node.entity];
+  fetch.resultType = NSDictionaryResultType;
+  fetch.propertiesToFetch = selected;
+  fetch.sortDescriptors = sort;
+  fetch.fetchOffset = node.skip.unsignedIntegerValue;
+  fetch.fetchLimit = node.top.unsignedIntegerValue;
+  return fetch;
+}
+
+// Whether the stores rank a scan's rows by its order.
+- (BOOL)storesRank:(OISPlanNode *)scan
+{
+  if (scan.bindings.count || scan.search || scan.time || ![self rowsAreTheStoresOf:scan.entity]) return NO;
+  if (![self rankingOf:scan predicate:[NSPredicate predicateWithValue:YES]]) return NO;
+  NSPredicate *predicate = [self predicateOf:scan values:@{}];
+  return predicate && OISStoresAnswer(self.request.context, [self rankingOf:scan predicate:predicate]);
+}
+
+// The keys ranked, then the rows of those keys, put in that order.
+- (NSArray *)rankedRowsOf:(OISPlanNode *)node values:(NSDictionary *)values key:(NSString *)key
+{
+  NSPredicate *predicate = [self predicateOf:node values:values];
+  if (!predicate) return nil;
+  ODataEntitySetHandler *handler = [self.service handlerForEntity:node.entity];
+  NSArray *ranks = [self answerFor:[key stringByAppendingString:@"/ranks"] ask:OISAskGrouped fetch:[self rankingOf:node predicate:predicate] handler:handler];
+  if (!ranks) return nil;
+  NSArray<NSString *> *names = [[self.mapper keyAttributesForEntity:OISRootEntity(node.entity)] valueForKey:@"name"];
+  NSMutableDictionary *byKey = [NSMutableDictionary dictionary];
+  for (NSUInteger start = 0; start < ranks.count; start += OISNestBatch) {
+    NSArray *batch = [ranks subarrayWithRange:NSMakeRange(start, MIN(OISNestBatch, ranks.count - start))];
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:node.entity.name];
+    if (names.count == 1) {
+      fetch.predicate = [NSPredicate predicateWithFormat:@"%K IN %@", names[0], [batch valueForKey:names[0]]];
+    } else {
+      NSMutableArray *each = [NSMutableArray array];
+      for (NSDictionary *rank in batch) {
+        NSMutableArray *parts = [NSMutableArray array];
+        for (NSString *name in names) [parts addObject:[NSPredicate predicateWithFormat:@"%K == %@", name, rank[name]]];
+        [each addObject:[NSCompoundPredicate andPredicateWithSubpredicates:parts]];
+      }
+      fetch.predicate = [NSCompoundPredicate orPredicateWithSubpredicates:each];
+    }
+    // Still the ones asked for: a row may have changed since it was ranked.
+    fetch.predicate = [NSCompoundPredicate andPredicateWithSubpredicates:@[ fetch.predicate, predicate ]];
+    if (node.prefetch.count) fetch.relationshipKeyPathsForPrefetching = node.prefetch;
+    NSArray *rows = [self answerFor:[NSString stringWithFormat:@"%@/ranked/%lu", key, (unsigned long)start] ask:OISAskObjects fetch:fetch handler:handler];
+    if (!rows) return nil;
+    for (NSManagedObject *row in rows) byKey[[[row dictionaryWithValuesForKeys:names] objectsForKeys:names notFoundMarker:[NSNull null]]] = row;
+  }
+  NSMutableArray *rows = [NSMutableArray array];
+  for (NSDictionary *rank in ranks) {
+    // One deleted or changed between the two is gone.
+    NSManagedObject *row = byKey[[rank objectsForKeys:names notFoundMarker:[NSNull null]]];
+    if (row) [rows addObject:row];
+  }
+  return rows;
+}
+
 - (OISRelation *)relationOf:(OISPlanNode *)node scope:(NSString *)scope input:(OISRelation *)input
 {
   NSString *key = OISKeyOf(node, scope);
@@ -1322,9 +1479,10 @@ static const NSUInteger OISRowsForAPageOfBytes = 1000;
       NSDictionary *values = [self valuesOfBindings:node scope:scope input:input];
       if (!values) return nil;
       if (!scope) self.planValues = values;  // for $compute, when the rows are written
-      NSFetchRequest *fetch = [self fetchOf:node values:values];
-      if (!fetch) return nil;
-      NSArray *rows = [self answerFor:key ask:OISAskObjects fetch:fetch handler:[self.service handlerForEntity:node.entity]];
+      NSFetchRequest *fetch = node.ranked ? nil : [self fetchOf:node values:values];
+      if (!fetch && !node.ranked) return nil;
+      NSArray *rows = node.ranked ? [self rankedRowsOf:node values:values key:key]
+                                  : [self answerFor:key ask:OISAskObjects fetch:fetch handler:[self.service handlerForEntity:node.entity]];
       if (!rows) return nil;
       if (node.limit && ![self withinRowsInMemory:rows.count]) return nil;
       relation = [OISRelation relationOfRows:rows];

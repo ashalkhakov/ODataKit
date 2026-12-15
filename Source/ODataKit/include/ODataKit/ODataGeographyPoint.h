@@ -15,6 +15,15 @@
 //
 //   place.location = [ODataGeographyPoint pointWithLatitude:47.6 longitude:-122.3];
 //
+// Or a composite attribute (macOS 14, FreeCoreData) marked so
+// holds one, as its coordinates: elements latitude and longitude, each a
+// Double or a Float, and altitude if the points have one:
+//
+//   place.location = [ODataGeographyPoint pointWithLatitude:47.6 longitude:-122.3].coordinates;
+//
+// Each is then a column of its own: FreeCoreData's SQL stores measure
+// geo.distance over them, where an archive is read to be measured.
+//
 // In a payload it is a GeoJSON Point (RFC 7946; JSON Format section 7.1),
 // longitude first:
 //
@@ -30,6 +39,7 @@
 
 #pragma once
 #import <Foundation/Foundation.h>
+#import "OISCoreData.h"
 
 #ifndef ODATAKIT_EXPORT
 #define ODATAKIT_EXPORT FOUNDATION_EXPORT
@@ -54,6 +64,16 @@ NS_ASSUME_NONNULL_BEGIN
 // the Earth's mean radius (6 371 008.8 m), which is within 0.5% of the
 // ellipsoid's. Altitudes take no part. It is what geo.distance answers.
 - (double)distanceToPoint:(ODataGeographyPoint *)other;
+
+// What a composite attribute holds of it: latitude, longitude, and
+// altitude when there is one. From such a dictionary, nil where a latitude
+// or a longitude is missing or out of its range.
++ (nullable instancetype)pointWithCoordinates:(nullable NSDictionary<NSString *, id> *)coordinates;
+- (NSDictionary<NSString *, NSNumber *> *)coordinates;
+// Whether the attribute is a composite with such a latitude and
+// longitude; and whether it has an altitude too.
++ (BOOL)isKeptInCompositeAttribute:(nullable NSAttributeDescription *)attribute;
++ (BOOL)altitudeIsKeptInCompositeAttribute:(nullable NSAttributeDescription *)attribute;
 
 // GeoJSON: { "type": "Point", "coordinates": [ longitude, latitude ] }, with
 // the altitude third when there is one. Reading takes a Point with two or
@@ -96,8 +116,9 @@ ODATAKIT_EXPORT NSString * const ODataGeographyPointTransformerName;  // @"OData
 // ODataIncrementalStore writes it into $filter and $orderby; the service's
 // predicate builder makes one of a geo.distance it is asked. Evaluated in
 // memory, as by -[NSArray filteredArrayUsingPredicate:], it measures
-// (-[ODataGeographyPoint distanceToPoint:]). No store evaluates it: a
-// fetch request of another store that carries one is refused by that store.
+// (-[ODataGeographyPoint distanceToPoint:]). No store evaluates it as it
+// is: a fetch request of another store that carries one is refused by that
+// store. ODataStorePredicate says it as FreeCoreData's SQL stores take it.
 @interface ODataGeoDistanceExpression : NSExpression <NSSecureCoding>
 
 + (instancetype)expressionForDistanceFrom:(NSExpression *)from to:(NSExpression *)to;

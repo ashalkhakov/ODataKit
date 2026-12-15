@@ -645,8 +645,18 @@ static BOOL OISJSONIsOfType(id json, ODataEdmType edm)
     if (attribute.attributeType != NSStringAttributeType) return json;
     return OISJSONText(json) ?: (id)[NSNull null];
   }
-  return [self decode:json edm:[self edmTypeOfAttribute:attribute] typeName:[self codingTypeNameOfAttribute:attribute]
-        enumAsInteger:OISIsIntegerAttribute(attribute) asUUID:attribute.attributeType == NSUUIDAttributeType];
+  id value = [self decode:json edm:[self edmTypeOfAttribute:attribute] typeName:[self codingTypeNameOfAttribute:attribute]
+            enumAsInteger:OISIsIntegerAttribute(attribute) asUUID:attribute.attributeType == NSUUIDAttributeType];
+  if (![value isKindOfClass:[ODataGeographyPoint class]] || ![ODataGeographyPoint isKeptInCompositeAttribute:attribute]) return value;
+  // A point kept as its coordinates. Without an element for the altitude,
+  // one is refused where values are checked (a service's write would lose
+  // it and say nothing), and left out elsewhere.
+  NSMutableDictionary *coordinates = [[(ODataGeographyPoint *)value coordinates] mutableCopy];
+  if (coordinates[@"altitude"] && ![ODataGeographyPoint altitudeIsKeptInCompositeAttribute:attribute]) {
+    if (self.checksElements) return nil;
+    [coordinates removeObjectForKey:@"altitude"];
+  }
+  return coordinates;
 }
 
 - (id)valueForJSON:(id)json typeName:(NSString *)typeName
@@ -726,6 +736,12 @@ static BOOL OISJSONIsOfType(id json, ODataEdmType edm)
       return json;
     }
     case ODataEdmGeographyPoint:
+      // A composite attribute's: its coordinates (GeoJSON, inside a complex
+      // value, is written as it is).
+      if ([value isKindOfClass:[NSDictionary class]] && !value[@"coordinates"]) {
+        value = [ODataGeographyPoint pointWithCoordinates:value];
+        if (!value) return [NSNull null];
+      }
       return [value isKindOfClass:[ODataGeographyPoint class]] ? [(ODataGeographyPoint *)value JSONValue] : value;
     case ODataEdmUnknown:
       return value;
@@ -861,6 +877,8 @@ static NSString *OISAnnotatedTypeName(id annotation)
       break;
     }
     case ODataEdmGeographyPoint:
+      if ([value isKindOfClass:[NSDictionary class]]) value = [ODataGeographyPoint pointWithCoordinates:value];
+      if (!value) return @"null";
       if ([value isKindOfClass:[ODataGeographyPoint class]]) return [(ODataGeographyPoint *)value URLLiteral];
       break;
     case ODataEdmString:
