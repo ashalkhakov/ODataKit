@@ -32,6 +32,7 @@ ODataIncrementalStoreTests_OBJC_FILES = \
 	ODataOperationTests.m \
 	ODataExpressionTests.m \
 	ODataRegexTests.m \
+	ODataStorePredicateTests.m \
 	ODataHistoryTests.m \
 	ODataModelBuilderTests.m \
 	ODataResourceIdentifierTests.m \

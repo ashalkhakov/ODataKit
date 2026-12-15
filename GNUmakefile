@@ -99,6 +99,7 @@ ODataKit_OBJC_FILES = \
 	Source/ODataKit/ODataPredicateBuilder.m \
 	Source/ODataKit/ODataRegex.m \
 	Source/ODataKit/ODataSchema.m \
+	Source/ODataKit/ODataStorePredicate.m \
 	Source/ODataKit/ODataTransport.m \
 	Source/ODataKit/ODataValue.m
 
@@ -115,6 +116,7 @@ ODataKit_HEADER_FILES = \
 	ODataPropertyMapper.h \
 	ODataRegex.h \
 	ODataSchema.h \
+	ODataStorePredicate.h \
 	ODataTransport.h \
 	ODataValue.h \
 	OISCoreData.h \

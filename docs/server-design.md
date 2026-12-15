@@ -940,9 +940,9 @@ bounded by `replyTimeout`, so an application with long work raises it.
 
 A read of a whole set (or a cast of it), with or without `$filter`,
 `$search`, `$select` and `$expand`, but not `$top`, `$skip` or grouping,
-nor a `$filter` that is evaluated in memory (inside a collection of
-values, or by a dynamic property kept in the entity: a delta's rows are
-matched by the store),
+nor a `$filter` that is evaluated in memory (by a dynamic property kept in
+the entity, or inside a collection of values or by distance where the
+store cannot: a delta's rows are matched by the store),
 takes `Prefer: odata.track-changes` (Part 1 §11.3): the answer says
 `Preference-Applied`, and its last page has an `@odata.deltaLink`, the
 same request with a `$deltatoken`. The token is the handler's
@@ -1062,9 +1062,11 @@ The server uses the same annotations the client reads, and the same
 | `userInfo[@"OData.key"]` | `Key` |
 | `NSRelationshipDescription` | `NavigationProperty` |
 | a Transformable attribute holding an `NSArray`, with `userInfo[@"OData.type"]` = `Collection(Edm.String)` (or of `Edm.Int64`, `Edm.Double`, `Edm.Boolean`, `Edm.DateTimeOffset`, any other primitive type, an enumeration or a complex type) | `Property` of that `Collection(…)` type |
+| `userInfo[@"CDArrayElementType"]` beside it (`String`, `Integer 64`, …) | nothing on the wire: FreeCoreData's SQL stores then filter by the elements ([how](how-it-works.md#filters-inside-arrays-and-by-distance)) |
 | `userInfo[@"OData.etag"]` on an integer attribute: incremented by each update | `@odata.etag`, and `Core.OptimisticConcurrency` in `$metadata` |
 | without one, a hash of the row's values | `@odata.etag` |
 | a Transformable attribute holding an `ODataGeographyPoint`, with `userInfo[@"OData.type"]` = `Edm.GeographyPoint` and `valueTransformerName` = `ODataGeographyPointTransformerName` | `Property` of type `Edm.GeographyPoint` ([below](#geography-points)) |
+| a composite attribute of Doubles `latitude`, `longitude` and, if wanted, `altitude`, with `userInfo[@"OData.type"]` = `Edm.GeographyPoint` | the same |
 
 `$metadata` (CSDL XML) is generated from the model, not written by hand.
 
@@ -1209,14 +1211,19 @@ SQLite, PostgreSQL or MySQL.
   `Scores/any(s:s eq 'x')` is `400`. Anything else that names the
   collection (`Tags eq 'x'`) is `400`.
 
-**The caveat is the same as the bag's:** no store asks inside an
-archive, so a conjunct that asks inside a collection is evaluated here.
-The rest of the filter still goes to the store; the rows it leaves are
+**Where the filter runs** depends on the store. FreeCoreData's SQL stores
+ask inside an array whose element type the model marks
+(`CDArrayElementType`), and the filter is then theirs like any other:
+[how to mark it](how-it-works.md#filters-inside-arrays-and-by-distance).
+An array the model does not mark, and every array on Apple's Core Data,
+is an archive no store asks inside, so a conjunct that does is evaluated
+here. The rest of the filter still goes to the store; the rows it leaves are
 read (`maxRowsInMemory` at most, then `400`, to be narrowed by the rest
 of the filter), filtered, ordered and paged in memory, and counted there
 (`$count=true`, `/$count`), so `$top`, `$skip`, next links and counts
 are those of the filtered rows. `$explain` shows it: the filter is an
-`Apply` over the store scan. Two things follow:
+`Apply` over the store scan. Two things follow for a filter evaluated
+here:
 
 - such a read is given no delta link (`Prefer: odata.track-changes` is
   not applied), since a delta's rows are matched by the store; ask for
@@ -1225,9 +1232,9 @@ are those of the filtered rows. `$explain` shows it: the filter is an
   is the store's alone: one that asks inside a collection is `501`, and
   says to ask it with `$filter`.
 
-For a set that grows, keep the values in rows of their own, related to
-the entity: a to-many relationship is filtered by the store
-(`Tags/any(t:t/Name eq 'x')`).
+For a set that grows, mark the element type, or on Apple's Core Data keep
+the values in rows of their own, related to the entity: a to-many
+relationship is filtered by the store (`Tags/any(t:t/Name eq 'x')`).
 
 Requests map onto fetch requests, the reverse of `ODataQueryBuilder`:
 
@@ -1380,7 +1387,7 @@ Only a few functions become an `NSExpression` the store evaluates:
 | `tolower(x)`, `toupper(x)` | `[c]` on the comparison, or a folded constant |
 | `now()` | The request's time, as a constant |
 | `matchesPattern(Name, 'a.c')` | `name MATCHES`, the pattern found anywhere, rewritten from ECMAScript's syntax into ICU's ([below](#patterns-ecmascript-and-icu)) |
-| `geo.distance(Location, geography'SRID=4326;POINT(-122.33 47.61)')` | An `ODataGeoDistanceExpression`, a number of metres, evaluated here and not by the store ([below](#distance)) |
+| `geo.distance(Location, geography'SRID=4326;POINT(-122.33 47.61)')` | An `ODataGeoDistanceExpression`, a number of metres, measured by the store where it can be and here otherwise ([below](#distance)) |
 
 The rest have no `NSPredicate` equivalent, so they work only when compared
 with a literal, as the following sections show.
@@ -1504,16 +1511,21 @@ comparison but `eq null` holds, and it sorts first ascending. A point
 itself has no order and is compared only with null: `$orderby=Location`
 and `Location eq geography'…'` are `400`.
 
-A point is an archive in the store (a Transformable attribute, in
-SQLite, PostgreSQL and MySQL alike), so no store measures it: a conjunct
-that asks a distance is evaluated here. The rest of the filter still
+**Where it is measured** depends on how the point is kept. In a composite
+attribute its coordinates are columns, and FreeCoreData's SQL stores
+measure from them: the filter is theirs like any other, and PostgreSQL,
+MySQL and MariaDB also order a page by distance
+([the details](how-it-works.md#filters-inside-arrays-and-by-distance)).
+In a Transformable attribute, and on Apple's Core Data, no store measures
+it: a conjunct that asks a distance is evaluated here. The rest of the filter still
 goes to the store; the rows it leaves are read (`maxRowsInMemory` at
 most, then `400`, to be narrowed by the rest of the filter: a bounding
 box on plain latitude and longitude attributes, say), measured, filtered,
 sorted and paged in memory, and counted there (`$count=true`, `/$count`),
 so `$top`, `$skip`, next links and counts are those of the rows the
 distance left. `$explain` shows it: the filter and the sort are an
-`Apply` over the store scan. Two things follow:
+`Apply` over the store scan. Two things follow for a filter evaluated
+here:
 
 - such a read is given no delta link (`Prefer: odata.track-changes` is
   not applied), since a delta's rows are matched by the store; ask for
@@ -1642,6 +1654,14 @@ a transformer ODataKit registers when it loads: Apple's
 client's generated models (`ODataModelBuilder`, `ois-model`) have the
 same attribute, and `ODataSync` carries it both ways. Nothing else is
 needed, on Apple or FreeCoreData, in SQLite, PostgreSQL or MySQL.
+
+It may instead be a composite attribute (FreeCoreData, or Apple's Core
+Data from macOS 14, whose in-memory store takes none) with the same
+`OData.type`, its elements the Doubles `latitude`, `longitude` and, if
+wanted, `altitude`. The service reads and writes it as the same point. A
+point that lacks either coordinate is `null`. An altitude sent to one
+with no `altitude` element is `400`, as it would be lost. This is the
+form in which FreeCoreData's SQL stores measure `geo.distance`.
 
 - `$metadata` declares it (`<Property Name="Location"
   Type="Edm.GeographyPoint"/>`), and it is written as a GeoJSON Point

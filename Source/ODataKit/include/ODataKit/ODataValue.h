@@ -21,7 +21,10 @@
 // A point on the Earth (Edm.GeographyPoint) is a Transformable attribute
 // too, holding an ODataGeographyPoint (ODataGeographyPoint.h), with
 // ODataGeographyPointTransformer for its value transformer: a GeoJSON
-// Point in a payload, geography'SRID=4326;POINT(lon lat)' in a URL.
+// Point in a payload, geography'SRID=4326;POINT(lon lat)' in a URL. Or a
+// composite attribute marked so, holding the point's coordinates as an
+// NSDictionary: latitude, longitude and, where it has the element,
+// altitude.
 
 #pragma once
 #import "OISCoreData.h"
@@ -58,7 +61,8 @@ typedef NS_ENUM(NSInteger, ODataEdmType) {
   ODataEdmJSON,            // Org.OData.JSON.V1.JSON or Edm.Untyped: any JSON value, kept as it is
                            // (a Transformable attribute) or as its text (a String one)
   ODataEdmGeographyPoint   // Edm.GeographyPoint: an ODataGeographyPoint (a Transformable attribute
-                           // with ODataGeographyPointTransformer), a GeoJSON Point in JSON
+                           // with ODataGeographyPointTransformer) or its coordinates (a composite one),
+                           // a GeoJSON Point in JSON
 };
 
 @interface ODataValueCoder : NSObject
@@ -72,7 +76,9 @@ typedef NS_ENUM(NSInteger, ODataEdmType) {
 // value of its element type is, and is one: a number among
 // Collection(Edm.String)'s, or a date that is none, makes the whole
 // collection no value (nil), where otherwise the number is taken as its
-// text and the date left out as null. A service's coder checks what it is
+// text and the date left out as null. A point with an altitude is none for
+// a composite attribute with no element to keep it in, where otherwise the
+// altitude is left out. A service's coder checks what it is
 // sent; a client's, NO (the default), reads what it is given.
 @property (nonatomic) BOOL checksElements;
 

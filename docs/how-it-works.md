@@ -19,12 +19,13 @@ the client reads back.
 | Key attributes | `<Key>` | `OData.key` on the entity (comma-separated); without it, the key from `$metadata` |
 | To-one / to-many relationship | Navigation property, single / `Collection(…)` | An inverse is a partner |
 | Integer attribute with `OData.etag` | The ETag, `W/"<version>"` | The server increments it on every update. Without one, the ETag is a hash of the values |
-| Transformable attribute | Complex value, or `Collection(…)` | Members are key paths past the attribute: `address.city` → `Address/City` |
+| Transformable attribute | Complex value, or `Collection(…)` | Members are key paths past the attribute: `address.city` → `Address/City`. `CDArrayElementType` on one holding an array lets FreeCoreData's SQL stores filter by its elements ([below](#filters-inside-arrays-and-by-distance)) |
 | Transformable attribute with `OData.dynamicProperties` | An open type's dynamic properties | An `NSDictionary`; each entry is a property of its own on the wire: `dynamicProperties.Nickname` → `Nickname` |
 | Binary attribute with `OData.stream` | `Edm.Stream` property | Read and written at its own URL, never in a body |
 | Binary attribute named by the entity's `OData.mediaStream` | Media entity (`HasStream`), at `$value` | |
 | Entity with `OData.periodStart`/`periodEnd` | Timeline entity set (`Temporal.TimelineVisible`) | Each row is a time slice of an object |
 | Transformable attribute with `OData.type` `Edm.GeographyPoint` | A geography point, a GeoJSON Point in a body | An `ODataGeographyPoint` (latitude, longitude, altitude or none), kept through `ODataGeographyPointTransformer`; `geo.distance` filters and sorts by it |
+| Composite attribute with `OData.type` `Edm.GeographyPoint` | The same geography point | Its elements `latitude` and `longitude`, and `altitude` if there is one, are Doubles. On FreeCoreData's SQL stores the database measures `geo.distance` |
 | Transient attribute | Not served | |
 
 ### Attribute types
@@ -48,7 +49,8 @@ the client reads back.
 geometry types, `Edm.GeographyPoint` is mapped: a Transformable attribute
 holding an `ODataGeographyPoint`
 (`<ODataKit/ODataGeographyPoint.h>`), with `valueTransformerName`
-`ODataGeographyPointTransformerName`. The others are not.
+`ODataGeographyPointTransformerName`, or a composite attribute of its
+coordinates. The others are not.
 
 ### `userInfo` keys
 
@@ -203,7 +205,9 @@ it on the store.
 | `$orderby` on a `$compute`d name that stands for a path | **Store** | That path's key path |
 | `$orderby` on any other `$compute`d value | Memory | The fetch is sorted, skipped and limited in memory, bounded by `maxRowsInMemory`: Core Data sorts by key paths only |
 | `$compute` values | Memory | Evaluated per row as it is written |
-| `geo.distance(Location, geography'…')` in `$filter` or `$orderby` | Memory | A point is an archive in every store, and no store measures a great circle. The rest of the filter goes to the store; the rows it leaves (`maxRowsInMemory` at most) are measured, filtered, sorted, counted and paged here |
+| `geo.distance(Location, geography'…')` in `$filter` | **Store** where it can, else memory | The store measures a point kept in a composite attribute, on FreeCoreData's SQL stores ([below](#filters-inside-arrays-and-by-distance)). Otherwise the rest of the filter goes to the store, and the rows it leaves (`maxRowsInMemory` at most) are measured, filtered, sorted, counted and paged here |
+| `$orderby=geo.distance(…)` with a page (`$top`, or the service's page size) | **Store** for PostgreSQL, MySQL and MariaDB, else memory | There the store gives the page's keys in that order, and the page's rows are then read by key |
+| `Tags/any(…)`, `Tags/all(…)`, `Tags/$count` of an attribute holding an array, in `$filter` | **Store** where it can, else memory | FreeCoreData's SQL stores, where the model marks the array's element type ([below](#filters-inside-arrays-and-by-distance)) |
 | First-level `$expand` | **Store** | `relationshipKeyPathsForPrefetching` on the fetch |
 | `$expand` of a to-many relationship, with its own `$filter`, `$search` and `$orderby` | **Store** | For every parent on the page at once, filtered and sorted there, then split among the parents: a one-to-many in one fetch (`inverse IN parents`); a many-to-many, or one with no inverse, in two (the parents with the relationship prefetched, then `SELF IN` their related rows). Nested expansions and `$levels` likewise, per level |
 | Its `$top`, `$skip` and `$count`, per parent; an expansion with its own `$compute`; a page whose many-to-many members are more than 500 | Memory | Over each parent's members |
@@ -215,8 +219,8 @@ it on the store.
 
 `ODataPredicateBuilder` writes every `$filter` as a predicate that the store
 evaluates, so no filtering happens in the service's memory (but for what is
-asked inside a collection of values or of a dynamic property kept in the
-entity, below). A function the
+asked of a dynamic property kept in the entity, or inside an array or by
+distance where the store cannot, below). A function the
 store has no equivalent for works only when it is compared with a literal:
 the comparison is then rewritten into something the store does have.
 
@@ -242,9 +246,9 @@ the comparison is then rewritten into something the store does have.
 | `Products/$count($filter=Price gt 20) gt 2` | `count:(SUBQUERY(products, $p, $p.price > 20)) > 2` |
 | `Products/any()` | `products.@count > 0` |
 | `Products/$count gt 2` | `products.@count > 2` |
-| `Tags/any(t:t eq 'x')`, of an attribute holding an array | `count:(SUBQUERY(tags, $t, $t == 'x')) > 0`, over the rows read (in memory) |
-| `Tags/all(t:startswith(t, 'x'))` | `count:(SUBQUERY(tags, $t, NOT $t BEGINSWITH 'x')) == 0`, in memory |
-| `Tags/$count gt 2`, `Tags/any()` | `count:(tags) > 2`, `count:(tags) > 0`, in memory (no values counts as none) |
+| `Tags/any(t:t eq 'x')`, of an attribute holding an array | `count:(SUBQUERY(tags, $t, $t == 'x')) > 0`, over the rows read; `SUBQUERY(tags, $t, $t == 'x').@count > 0` in a store that asks inside the array |
+| `Tags/all(t:startswith(t, 'x'))` | `count:(SUBQUERY(tags, $t, NOT $t BEGINSWITH 'x')) == 0`, likewise |
+| `Tags/$count gt 2`, `Tags/any()` | `count:(tags) > 2`, `count:(tags) > 0`, likewise `tags.@count` (no values counts as none) |
 | `isof(NS.Manager)` | `entity IN {Manager, and its sub-entities}` |
 | `cast(Boss, NS.Manager)/Budget gt 5` | Holds only for objects of that entity |
 
@@ -283,11 +287,65 @@ The regular expressions above are sketches; the builder makes them as trees
 |---|---|
 | `$orderby` by a computed value beyond a path | Core Data sorts a fetch by key paths only: an `NSSortDescriptor` has no expression, and a fetch is not sorted by an `NSExpressionDescription` |
 | `sum` and `average` of decimals, `min` and `max` of strings, `countdistinct` | SQLite sums decimals as doubles, and SQL orders strings by collation rather than as `NSString` does; Core Data has no count of distinct values |
-| `geo.distance` | A point is kept as an archive (a Transformable attribute), in every store alike; Core Data has no spatial index or function |
+| `geo.distance`, of a point kept as an archive (a Transformable attribute), or on Apple's Core Data | There are no coordinates for the store to measure from, or no function that measures ([below](#filters-inside-arrays-and-by-distance)) |
 | An expanded to-many's `$top` and `$skip` | Per parent: one fetch for every parent cannot page each one |
-| A `$filter` (or `$orderby`) that asks inside a collection of values: `Tags/any(t:t eq 'x')`, `Tags/all(…)`, `Tags/$count` | The collection is a Transformable attribute, an archive in every store (Apple's and FreeCoreData's SQLite, PostgreSQL and MySQL alike): there is no column to ask. The rest of the filter goes to the store; the rows it leaves are read (`maxRowsInMemory` at most), filtered, ordered, counted and paged here |
+| A `$filter` that asks inside a collection of values the model does not mark, or on Apple's Core Data; any `$orderby` by one (`Tags/$count desc`) | The array is an archive there: there is no column to ask ([below](#filters-inside-arrays-and-by-distance)). The rest of the filter goes to the store; the rows it leaves are read (`maxRowsInMemory` at most), filtered, ordered, counted and paged here |
 | `$apply` after the first grouping, and `compute` and the top and bottom kin | Over grouped rows, which are the service's, not the store's |
 | A recursive hierarchy's nodes and parents, and `ancestors`, `descendants` and `traverse` | Core Data has no recursive query; the functions (`isdescendant`, …) are then `IN` a set of identifiers, in the store |
+
+### Filters inside arrays and by distance
+
+FreeCoreData's SQL stores (SQLite, PostgreSQL, MySQL and MariaDB) can ask
+inside an array and measure a distance, when the model says how the value
+is kept. The service asks the store (`ODataStorePredicate` writes the
+filter in the form it takes), and hands it the filter if it can answer
+it. Nothing is set on the service.
+
+**Arrays.** Add `CDArrayElementType` to the attribute's `userInfo`, beside
+its `OData.type`:
+
+| `OData.type` | `CDArrayElementType` |
+|---|---|
+| `Collection(Edm.String)`, `Collection(Edm.Guid)`, `Collection(Edm.TimeOfDay)`, an enumeration | `String` |
+| `Collection(Edm.Byte)`, `Collection(Edm.SByte)`, `Collection(Edm.Int16)` | `Integer 16` |
+| `Collection(Edm.Int32)` | `Integer 32` |
+| `Collection(Edm.Int64)` | `Integer 64` |
+| `Collection(Edm.Double)`, `Collection(Edm.Duration)` | `Double` |
+| `Collection(Edm.Single)` | `Float` |
+| `Collection(Edm.Boolean)` | `Boolean` |
+| `Collection(Edm.Date)`, `Collection(Edm.DateTimeOffset)` | `Date` |
+
+A Guid is marked `String`, not `UUID`, because ODataKit keeps a
+collection's Guids as strings.
+
+**Points.** Keep the point in a composite attribute with the Double
+elements `latitude` and `longitude`, and `altitude` if you need it,
+instead of a Transformable one. Clients see no difference.
+
+What the store then answers is paged and counted there, is not bounded by
+`maxRowsInMemory`, may be asked in a path's `/$filter(…)`, and gets a
+delta link. `$explain` shows it as part of the store scan.
+
+Some of it still runs in memory, with the same answers:
+
+- everything on Apple's Core Data, whose stores do neither;
+- an array of decimals, a comparison with another property
+  (`Tags/any(t:t eq Title)`), arithmetic on a count or a distance, the
+  distance between two properties, and an array or a point reached
+  through a relationship;
+- ordering by distance on SQLite, or where the service has no page size
+  (`maxPageSize`) and the request no `$top`;
+- a filter of which any part cannot be answered by the store: that
+  conjunct runs here, the rest of the filter there.
+
+**A database you already have.** Marking an array, or taking the mark
+away, rewrites its column when the store is next opened, and only if that
+open allows migration: `NSMigratePersistentStoresAutomaticallyOption` for
+SQLite, `CDSQLStoreMigrateSchemaOption` for PostgreSQL, MySQL and MariaDB.
+Otherwise the store refuses to open. A SQLite file with marked arrays can
+no longer be read by Apple's Core Data. Going from a Transformable point
+to a composite one is a change of the attribute's type: add the composite
+attribute beside the old one, and copy the points over in your own code.
 
 What neither the store nor the service does: arithmetic on a
 collection's aggregate or count (`Products/$count mul 20 gt 50`,

@@ -4107,7 +4107,7 @@ static id OISSparseAtPath(NSArray<NSString *> *path, NSArray<NSNumber *> *collec
   ODataQueryOptions *options = self.request.options;
   if (self.parent || self.members || self.referencesOnly || self.kind != OISTargetCollection) return NO;
   if (options.top || options.skip || (options.apply.count && ![self applyIsFiltersOnly])) return NO;
-  // A delta's rows are matched by the store: not what only memory filters.
+  // A delta's rows are matched by the store: not by what is filtered here.
   if ([self filterIsForMemory:options.filter entity:self.entity computed:[self computedNamesOf:options]]) return NO;
   for (ODataApplyTransformation *t in options.apply) {
     if ([self filterIsForMemory:t.filter entity:self.entity computed:nil]) return NO;
@@ -4875,6 +4875,7 @@ static NSNumber *OISScalarReturnValue(NSInvocation *invocation, char type)
       [self respondError:error];
       return;
     }
+    collection.predicate = [self storePredicateOf:collection.predicate entity:self.entity];
     self.request.collectionFetchRequest = collection;
   } else {
     target = self.object;

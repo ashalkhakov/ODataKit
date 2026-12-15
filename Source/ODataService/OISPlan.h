@@ -78,6 +78,9 @@ typedef NS_ENUM(NSInteger, OISPlanOperator) {
 @property (nonatomic, strong, nullable) ODataSearchExpression *search;
 @property (nonatomic, strong, nullable) ODataQueryOptions *time;    // application time ($at, $from...)
 @property (nonatomic, copy) NSArray<ODataOrderItem *> *order;
+// The order has distances (geo.distance): the store selects the keys and
+// the distances in that order, and the rows are read by those keys.
+@property (nonatomic) BOOL ranked;
 @property (nonatomic) BOOL keyOrder;                                // then by key: pages do not overlap
 @property (nonatomic, strong, nullable) NSPredicate *after;         // a store scan's rows after a key (keyset paging)
 @property (nonatomic, strong, nullable) NSNumber *skip;

@@ -410,10 +410,14 @@ typedef NS_ENUM(NSInteger, OISStoreAsk) { OISAskObjects, OISAskCount, OISAskGrou
 // The plan (OISServiceCall+Plan.m).
 @interface OISServiceCall (Plan)
 // Whether a filter is evaluated here, over rows read, rather than by the
-// store: a dynamic property it cannot filter by, what is asked inside a
-// collection of values, or a distance (geo.distance).
+// store: a dynamic property it cannot filter by; and what is asked inside
+// a collection of values, or a distance (geo.distance), unless the store
+// says it answers it.
 - (BOOL)filterIsForMemory:(nullable ODataExpression *)filter entity:(NSEntityDescription *)entity computed:(nullable NSDictionary *)computed;
 - (nullable NSArray<NSPredicate *> *)fixedPredicatesSummary:(NSString * _Nullable * _Nullable)summary error:(NSError **)error;
+// A predicate as the stores take it (ODataStorePredicate): itself where
+// there is no other form.
+- (NSPredicate *)storePredicateOf:(NSPredicate *)predicate entity:(NSEntityDescription *)entity;
 // A store's answer: known, or asked for (nil until it comes, or once it
 // failed), kept under key.
 - (nullable id)answerFor:(NSString *)key ask:(OISStoreAsk)ask fetch:(NSFetchRequest *)fetch handler:(nullable ODataEntitySetHandler *)handler;

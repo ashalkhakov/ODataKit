@@ -4430,7 +4430,12 @@ static void OISSeedNotes(NSManagedObjectContext *context)
 
 - (void)serveNotesInStoreOfType:(NSString *)storeType options:(NSDictionary *)options
 {
-  _coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:OISNotesModel()];
+  [self serveNotesOfModel:OISNotesModel() inStoreOfType:storeType options:options];
+}
+
+- (void)serveNotesOfModel:(NSManagedObjectModel *)model inStoreOfType:(NSString *)storeType options:(NSDictionary *)options
+{
+  _coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
   NSURL *url = nil;
   if (![storeType isEqualToString:NSInMemoryStoreType]) {
     url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[[NSProcessInfo processInfo] globallyUniqueString]]];
@@ -4599,6 +4604,34 @@ static void OISSeedNotes(NSManagedObjectContext *context)
   XCTAssertEqual([read.json[@"value"] count], 2u);
   XCTAssertNil(read.json[@"@odata.deltaLink"], @"%@", read.text);
   XCTAssertNil(read.headers[@"Preference-Applied"]);
+}
+
+// A filter the store answers (its tags marked with what they hold, over a
+// FreeCoreData that asks inside them) is followed by a delta link like any
+// other, whose rows it matches. One it does not answer is as above.
+- (void)testADeltaOfWhatTheStoreFiltersInsideACollection
+{
+  NSManagedObjectModel *model = OISNotesModel();
+  NSAttributeDescription *tags = [model.entitiesByName[@"Note"] attributesByName][@"tags"];
+  NSMutableDictionary *info = [tags.userInfo mutableCopy];
+  info[@"CDArrayElementType"] = @"String";
+  tags.userInfo = info;
+  [self serveNotesOfModel:model inStoreOfType:NSSQLiteStoreType options:@{ NSPersistentHistoryTrackingKey: @YES }];
+  BOOL asks = NSClassFromString(@"NSCompositeAttributeDescription") &&
+              [_coordinator.persistentStores.firstObject respondsToSelector:NSSelectorFromString(@"_answersFetchRequestInDatabase:")];
+  OISServiceResponse *read = [self send:@"GET" path:@"Notes?$filter=Tags/any(t:t eq 'a')" headers:@{ @"Prefer": @"odata.track-changes" } body:nil];
+  XCTAssertEqual(read.status, 200, @"%@", read.text);
+  XCTAssertEqual([read.json[@"value"] count], 2u, @"%@", read.text);
+  NSString *link = read.json[@"@odata.deltaLink"];
+  XCTAssertEqual(link != nil, asks, @"%@", read.text);
+  if (!link) return;
+  XCTAssertEqual([self send:@"PATCH" path:@"Notes(3)" headers:nil body:(@{ @"Tags": @[ @"a" ] })].status, 204);
+  XCTAssertEqual([self send:@"PATCH" path:@"Notes(4)" headers:nil body:(@{ @"Tags": @[ @"z" ] })].status, 204);
+  OISServiceResponse *delta = [self get:[self pathOfLink:link]];
+  XCTAssertEqual(delta.status, 200, @"%@", delta.text);
+  NSMutableArray *matching = [NSMutableArray array];
+  for (NSDictionary *each in delta.json[@"value"]) if (!each[@"@removed"] && !each[@"@odata.removed"]) [matching addObject:each[@"NoteID"]];
+  XCTAssertEqualObjects(matching, (@[ @3 ]), @"%@", delta.text);
 }
 
 // any and all over a collection of values, and its $count (Part 2 sections

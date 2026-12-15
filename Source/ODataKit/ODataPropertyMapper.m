@@ -3,6 +3,7 @@
 
 #import "ODataPropertyMapper.h"
 #import "ODataExpression.h"
+#import "ODataGeographyPoint.h"
 #import "ODataRegex.h"
 
 NSString * const ODataUserInfoEntitySet = @"OData.entitySet";
@@ -646,12 +647,15 @@ static NSError *OISViolation(NSManagedObject *object, NSString *key, NSString *m
 
 // Whether an attribute of this Core Data type can hold a property of this
 // Edm type.
-static BOOL OISCanHold(NSAttributeType core, NSString *edm, ODataSchema *schema)
+static BOOL OISCanHold(NSAttributeDescription *attribute, NSString *edm, ODataSchema *schema)
 {
+  NSAttributeType core = attribute.attributeType;
   // Complex values and collections: an NSDictionary or an NSArray.
   if ([edm hasPrefix:@"Collection("] || [schema complexTypeNamed:edm]) return core == NSTransformableAttributeType;
-  // A point on the Earth: an ODataGeographyPoint.
-  if ([edm isEqualToString:@"Edm.GeographyPoint"]) return core == NSTransformableAttributeType;
+  // A point on the Earth: an ODataGeographyPoint, or its coordinates.
+  if ([edm isEqualToString:@"Edm.GeographyPoint"]) {
+    return core == NSTransformableAttributeType || [ODataGeographyPoint isKeptInCompositeAttribute:attribute];
+  }
   if ([schema enumTypeNamed:edm]) {
     return core == NSStringAttributeType || core == NSInteger16AttributeType ||
            core == NSInteger32AttributeType || core == NSInteger64AttributeType;
@@ -754,7 +758,7 @@ static void OISAddNameProblems(NSArray<NSEntityDescription *> *entities, NSMutab
       if (!property) {
         [problems addObject:[NSString stringWithFormat:@"%@.%@: no property %@ in %@", entity.name, name, wire, type.qualifiedName]];
       } else if (![attr.userInfo[ODataUserInfoType] isKindOfClass:[NSString class]] &&
-                 !OISCanHold(attr.attributeType, property.type, self.schema)) {
+                 !OISCanHold(attr, property.type, self.schema)) {
         [problems addObject:[NSString stringWithFormat:@"%@.%@: %@ is %@, which this attribute cannot hold",
                                                        entity.name, name, wire, property.type]];
       }

@@ -177,8 +177,11 @@
 		C1A0E5F1000000000000A001 /* ODataRegex.m in Sources */ = {isa = PBXBuildFile; fileRef = C1A0E5F1000000000000A002 /* ODataRegex.m */; };
 		C1A0E5F1000000000000A003 /* ODataRegex.h in Headers */ = {isa = PBXBuildFile; fileRef = C1A0E5F1000000000000A004 /* ODataRegex.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		C1A0E5F1000000000000B001 /* ODataGeographyPoint.m in Sources */ = {isa = PBXBuildFile; fileRef = C1A0E5F1000000000000B002 /* ODataGeographyPoint.m */; };
+		C1A0E5F1000000000000D001 /* ODataStorePredicate.m in Sources */ = {isa = PBXBuildFile; fileRef = C1A0E5F1000000000000D002 /* ODataStorePredicate.m */; };
 		C1A0E5F1000000000000B003 /* ODataGeographyPoint.h in Headers */ = {isa = PBXBuildFile; fileRef = C1A0E5F1000000000000B004 /* ODataGeographyPoint.h */; settings = {ATTRIBUTES = (Public, ); }; };
+		C1A0E5F1000000000000D003 /* ODataStorePredicate.h in Headers */ = {isa = PBXBuildFile; fileRef = C1A0E5F1000000000000D004 /* ODataStorePredicate.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		C1A0E5F1000000000000A005 /* ODataRegexTests.m in Sources */ = {isa = PBXBuildFile; fileRef = C1A0E5F1000000000000A006 /* ODataRegexTests.m */; };
+		C1A0E5F1000000000000D005 /* ODataStorePredicateTests.m in Sources */ = {isa = PBXBuildFile; fileRef = C1A0E5F1000000000000D006 /* ODataStorePredicateTests.m */; };
 		C83AD3E38CE398F51B7A0D2E /* ODSRequests.m in Sources */ = {isa = PBXBuildFile; fileRef = 4A1147EB09EEBB7477E5D8F0 /* ODSRequests.m */; };
 		C949E63C22789ACA74DE3CE4 /* ODataHierarchyPredicate.h in Headers */ = {isa = PBXBuildFile; fileRef = 739317747FE7DBD60629E59F /* ODataHierarchyPredicate.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		C974B4952A5E72A3BE4A1141 /* OTelKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D7BA1954D987FDFF19FEE609 /* OTelKit.framework */; };
@@ -522,8 +525,11 @@
 		C1A0E5F1000000000000A002 /* ODataRegex.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ODataRegex.m; sourceTree = "<group>"; };
 		C1A0E5F1000000000000A004 /* ODataRegex.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ODataRegex.h; sourceTree = "<group>"; };
 		C1A0E5F1000000000000B002 /* ODataGeographyPoint.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ODataGeographyPoint.m; sourceTree = "<group>"; };
+		C1A0E5F1000000000000D002 /* ODataStorePredicate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ODataStorePredicate.m; sourceTree = "<group>"; };
 		C1A0E5F1000000000000B004 /* ODataGeographyPoint.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ODataGeographyPoint.h; sourceTree = "<group>"; };
+		C1A0E5F1000000000000D004 /* ODataStorePredicate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ODataStorePredicate.h; sourceTree = "<group>"; };
 		C1A0E5F1000000000000A006 /* ODataRegexTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ODataRegexTests.m; sourceTree = "<group>"; };
+		C1A0E5F1000000000000D006 /* ODataStorePredicateTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ODataStorePredicateTests.m; sourceTree = "<group>"; };
 		C5A6641496A0AD80186C4822 /* HSSignatureSystem.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = HSSignatureSystem.h; sourceTree = "<group>"; };
 		CC28E32263F84652025089A3 /* HSMessage.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = HSMessage.h; sourceTree = "<group>"; };
 		CEE629574645F3D0AB9A9B20 /* ODataSyncPeerIdentity.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = ODataSyncPeerIdentity.m; sourceTree = "<group>"; };
@@ -784,6 +790,7 @@
 				B278CCD1EE0771413289B1BF /* ODataApply.m */,
 				C1A0E5F1000000000000A002 /* ODataRegex.m */,
 				C1A0E5F1000000000000B002 /* ODataGeographyPoint.m */,
+				C1A0E5F1000000000000D002 /* ODataStorePredicate.m */,
 				BE5990D4C84E1EC229CA5056 /* ODataBatch.m */,
 				B4E0C2F9C9C347E895E31812 /* ODataCSDL.m */,
 				BF9FF9B4E0ED3F9F68AFFD67 /* ODataError.m */,
@@ -816,6 +823,7 @@
 			children = (
 				BCBBD3FD3B096F870E7CB13B /* ODataExpressionTests.m */,
 				C1A0E5F1000000000000A006 /* ODataRegexTests.m */,
+				C1A0E5F1000000000000D006 /* ODataStorePredicateTests.m */,
 				BFC56714DFD6BE2E829E1CBD /* ODataHistoryTests.m */,
 				BDD1234B5A5212850A89D94D /* ODataModelBuilderTests.m */,
 				BB577E5CF4CE2F6A616D6346 /* ODataOperationTests.m */,
@@ -880,6 +888,7 @@
 				B72EE4C94B64568C5EBDC220 /* ODataApply.h */,
 				C1A0E5F1000000000000A004 /* ODataRegex.h */,
 				C1A0E5F1000000000000B004 /* ODataGeographyPoint.h */,
+				C1A0E5F1000000000000D004 /* ODataStorePredicate.h */,
 				B58B1F7F6499F45B258C535A /* ODataBatch.h */,
 				BEBA289E13C3D8662C1008AB /* ODataCSDL.h */,
 				B70B76AA54D43A93B2D925E3 /* ODataError.h */,
@@ -1041,6 +1050,7 @@
 				BF83239847867BE6FE20375C /* ODataApply.h in Headers */,
 				C1A0E5F1000000000000A003 /* ODataRegex.h in Headers */,
 				C1A0E5F1000000000000B003 /* ODataGeographyPoint.h in Headers */,
+				C1A0E5F1000000000000D003 /* ODataStorePredicate.h in Headers */,
 				B2A761C3BB1A86032F79E542 /* ODataBatch.h in Headers */,
 				B0A3D0303FE9ECE41AAD8746 /* ODataCSDL.h in Headers */,
 				B4D03138626C152A624D8872 /* ODataError.h in Headers */,
@@ -1421,6 +1431,7 @@
 			files = (
 				BC8A6A545BCB85FFAB63EEE8 /* ODataExpressionTests.m in Sources */,
 				C1A0E5F1000000000000A005 /* ODataRegexTests.m in Sources */,
+				C1A0E5F1000000000000D005 /* ODataStorePredicateTests.m in Sources */,
 				B7826154FD25D8F66DF99B70 /* ODataHistoryTests.m in Sources */,
 				BCA4C7DD8D71B7252EFC0591 /* ODataModelBuilderTests.m in Sources */,
 				B6234E4BEE3F35AA8278B3E3 /* ODataOperationTests.m in Sources */,
@@ -1492,6 +1503,7 @@
 				B9C16593968EC51AA442C79F /* ODataApply.m in Sources */,
 				C1A0E5F1000000000000A001 /* ODataRegex.m in Sources */,
 				C1A0E5F1000000000000B001 /* ODataGeographyPoint.m in Sources */,
+				C1A0E5F1000000000000D001 /* ODataStorePredicate.m in Sources */,
 				B4A603B55B3DDDC2F0227E90 /* ODataBatch.m in Sources */,
 				BB5A24C84EFE49EFF5573781 /* ODataCSDL.m in Sources */,
 				B95AE21DA72B1576715BCE0D /* ODataError.m in Sources */,
