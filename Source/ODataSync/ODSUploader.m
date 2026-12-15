@@ -80,7 +80,7 @@ static BOOL ODSOnlyHistoryTokens(NSPersistentHistoryTransaction *transaction)
   NSString *keyText = [_codec keyTextOf:key entity:root];
   NSManagedObject *entry = [_engine.store entryOf:root.name keyText:keyText remote:_remote inContext:context];
   if (!entry) {
-    entry = [NSEntityDescription insertNewObjectForEntityForName:ODSOutboxEntity inManagedObjectContext:context];
+    entry = [_engine.store insertObjectOf:_model.model.entitiesByName[ODSOutboxEntity] inContext:context];
     [entry setValue:_remote.identifier forKey:@"remote"];
     [entry setValue:root.name forKey:@"entityType"];
     [entry setValue:ODSArchive(key) forKey:@"key"];
@@ -153,6 +153,8 @@ static BOOL ODSOnlyHistoryTokens(NSPersistentHistoryTransaction *transaction)
   NSPersistentHistoryToken *from = token ?: [self tokenIn:context];
   NSPersistentHistoryChangeRequest *request = [NSPersistentHistoryChangeRequest fetchHistoryAfterToken:from];
   request.resultType = NSPersistentHistoryResultTypeTransactionsAndChanges;
+  NSPersistentStore *store = _engine.store.persistentStore;
+  if (store) request.affectedStores = @[ store ];
   // Not what came from this remote (the download's own saves: after a set
   // read whole, a change for each of its rows): the store leaves those
   // out, changes and all, before they are read.
@@ -184,6 +186,8 @@ static BOOL ODSOnlyHistoryTokens(NSPersistentHistoryTransaction *transaction)
   NSPersistentHistoryToken *token = [self tokenIn:context];
   NSPersistentHistoryChangeRequest *request = [NSPersistentHistoryChangeRequest fetchHistoryAfterToken:token];
   request.resultType = NSPersistentHistoryResultTypeTransactionsAndChanges;
+  NSPersistentStore *store = _engine.store.persistentStore;
+  if (store) request.affectedStores = @[ store ];
   NSPersistentHistoryResult *result = (NSPersistentHistoryResult *)[context executeRequest:request error:error];
   if (!result) return NO;
   // Each object's entry found in an index of the outbox, not by a fetch
@@ -315,7 +319,7 @@ static BOOL ODSOnlyHistoryTokens(NSPersistentHistoryTransaction *transaction)
 
 - (NSArray<NSManagedObject *> *)pendingIn:(NSManagedObjectContext *)context
 {
-  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:ODSOutboxEntity];
+  NSFetchRequest *fetch = [_engine.store requestFor:ODSOutboxEntity];
   fetch.predicate = [NSPredicate predicateWithFormat:@"remote == %@ AND setAside != YES", _remote.identifier];
   NSArray *entries = [context executeFetchRequest:fetch error:NULL];
   // Upserts parents first, deletions children first; in order within.
@@ -572,7 +576,7 @@ static NSString *ODSHeader(NSDictionary *headers, NSString *name)
 // Conflicts given up: the remote's version read again, and taken.
 - (BOOL)refreshIn:(NSManagedObjectContext *)context error:(NSError **)error
 {
-  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:ODSOutboxEntity];
+  NSFetchRequest *fetch = [_engine.store requestFor:ODSOutboxEntity];
   fetch.predicate = [NSPredicate predicateWithFormat:@"remote == %@ AND operation == %d AND setAside != YES", _remote.identifier,
                                                      (int)ODataSyncOperationRefresh];
   ODSDownloader *down = [[ODSDownloader alloc] initWithEngine:_engine remote:_remote];
@@ -1019,7 +1023,7 @@ static NSString *ODSEntryName(NSManagedObject *entry)
 // not a version to read again.
 - (NSUInteger)rowsWaitingIn:(NSManagedObjectContext *)context
 {
-  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:ODSOutboxEntity];
+  NSFetchRequest *fetch = [_engine.store requestFor:ODSOutboxEntity];
   fetch.predicate = [NSPredicate predicateWithFormat:@"remote == %@ AND setAside != YES AND operation != %d AND operation != %d", _remote.identifier,
                                                      (int)ODataSyncOperationMerge, (int)ODataSyncOperationRefresh];
   NSUInteger count = [context countForFetchRequest:fetch error:NULL];

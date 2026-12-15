@@ -37,7 +37,7 @@
     ODataSyncRemote *from = [engine remoteWithIdentifier:[author substringFromIndex:ODataSyncDownAuthorPrefix.length]];
     authority = from && !from.peer;
   }
-  for (NSManagedObject *object in context.deletedObjects) {
+  for (NSManagedObject *object in [store objectsOfStoreAmong:context.deletedObjects]) {
     NSEntityDescription *root = [model rootOf:object.entity];
     if ([model directionOfEntity:root] == ODataSyncDirectionNone) continue;
     NSString *keyText = [codec keyTextOf:[codec keyOfObject:object] entity:root];
@@ -51,7 +51,7 @@
     [store rememberDeletionOf:root.name keyText:keyText versions:versions inContext:context];
   }
   if (!authority) return;
-  for (NSManagedObject *object in context.insertedObjects) {
+  for (NSManagedObject *object in [store objectsOfStoreAmong:context.insertedObjects]) {
     NSEntityDescription *root = [model rootOf:object.entity];
     if ([model directionOfEntity:root] == ODataSyncDirectionNone) continue;
     NSString *keyText = [codec keyTextOf:[codec keyOfObject:object] entity:root];
@@ -80,7 +80,7 @@
   if (!local) return;
   NSMutableSet *changed = [NSMutableSet setWithSet:context.insertedObjects];
   [changed unionSet:context.updatedObjects];
-  for (NSManagedObject *object in changed) {
+  for (NSManagedObject *object in [engine.store objectsOfStoreAmong:changed]) {
     NSAttributeDescription *stamp = [model modifiedAttributeOf:object.entity];
     NSAttributeDescription *versions = [model versionsAttributeOf:object.entity];
     if (!stamp && !versions) continue;

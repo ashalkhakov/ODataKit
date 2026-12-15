@@ -59,6 +59,8 @@ FOUNDATION_EXPORT id _Nullable ODSUnarchiveReporting(NSData *_Nullable data, NSE
 - (instancetype)initWithModel:(ODSModel *)model;
 @property (nonatomic, readonly) ODSModel *model;
 @property (nonatomic, readonly) ODataPropertyMapper *mapper;  // the model's
+// Where it looks objects up: the engine's.
+@property (nonatomic, weak, nullable) ODSStore *store;
 // Keys, by Core Data attribute name.
 - (NSDictionary *)keyOfObject:(NSManagedObject *)object;
 - (nullable NSDictionary *)keyFromJSON:(NSDictionary *)json entity:(NSEntityDescription *)entity;

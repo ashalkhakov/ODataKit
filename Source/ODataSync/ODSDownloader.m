@@ -150,7 +150,7 @@ static const NSTimeInterval ODSDeltaLinkKept = 3600;
   if (!object) {
     NSString *type = [row[@"@odata.type"] isKindOfClass:[NSString class]] ? row[@"@odata.type"] : nil;
     NSEntityDescription *concrete = type ? [_codec.mapper entity:entity forTypeName:type] : entity;
-    object = [[NSManagedObject alloc] initWithEntity:concrete ?: entity insertIntoManagedObjectContext:context];
+    object = [_engine.store insertObjectOf:concrete ?: entity inContext:context];
     for (NSString *name in key) [object setValue:key[name] forKey:name];
   }
   return object;
@@ -295,7 +295,7 @@ static const NSTimeInterval ODSDeltaLinkKept = 3600;
 - (void)sweep:(NSEntityDescription *)entity keeping:(NSSet<NSString *> *)seen context:(NSManagedObjectContext *)context
 {
   if (_remote.peer) return;
-  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:entity.name];
+  NSFetchRequest *fetch = [_engine.store requestFor:entity.name];
   fetch.includesSubentities = YES;
   // The outbox was filled before the set was asked for, and the app saves
   // meanwhile: an object made since has no entry yet, and is as much this

@@ -725,6 +725,14 @@ What exists, and how it goes (`ODataSyncEngine.h`):
   a service takes no JSON batch; upserts parents first (an object after
   those its to-ones point to), deletions children first; links to
   objects inserted later, and sets' members (`$ref`), after.
+- A coordinator with several stores of the same entities (an app with one
+  for a user's rows and one for those shared with them): an engine for
+  each, its `persistentStore` set before the first sync. What an engine
+  reads, makes, sweeps, stamps and sends is then that store's alone, with
+  the store's own bookkeeping, replica and history. An object the app
+  makes is of the store it is assigned to
+  (`-assignObject:toPersistentStore:`), or of the first. With none set,
+  the coordinator has one such store.
 - What waits to be sent: `-pendingChanges` (each an `ODataSyncChange`:
   its entity, key, operation, properties, attempts; an `ODataSyncIssue`
   when set aside), for a "3 changes to send".

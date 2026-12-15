@@ -40,6 +40,16 @@ FOUNDATION_EXPORT void ODSStoreBinariesExternally(NSManagedObjectModel *model, N
 - (instancetype)initWithCoordinator:(NSPersistentStoreCoordinator *)coordinator codec:(ODSCodec *)codec NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 @property (nonatomic, readonly) NSPersistentStoreCoordinator *coordinator;
+// The one of the coordinator's stores that is synced, when it has several
+// with the same entities; nil: whichever has them (the metadata is the
+// first's).
+@property (atomic, strong, nullable) NSPersistentStore *persistentStore;
+// What is asked of an entity's objects, of that store alone; an object
+// made, in that store; those of some objects that are in it, or will be
+// once they are saved.
+- (NSFetchRequest *)requestFor:(NSString *)entityName;
+- (NSManagedObject *)insertObjectOf:(NSEntityDescription *)entity inContext:(NSManagedObjectContext *)context;
+- (NSSet<NSManagedObject *> *)objectsOfStoreAmong:(NSSet<NSManagedObject *> *)objects;
 
 // A new private context on the coordinator, writing as this author.
 - (NSManagedObjectContext *)contextWritingAs:(NSString *)author;

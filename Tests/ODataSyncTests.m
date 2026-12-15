@@ -2292,6 +2292,143 @@ static NSManagedObjectModel *OSTGroupsModel(BOOL bookkeeping)
   XCTAssertEqualObjects([self values:@"axles" of:@"Truck" in:devices[1]], (@[ @3 ]));
 }
 
+// The names of a store's vehicles, sorted; of one of a coordinator's
+// stores (nil: of all).
+- (NSArray<NSString *> *)vehiclesIn:(NSPersistentStoreCoordinator *)coordinator store:(NSPersistentStore *)store
+{
+  __block NSArray<NSString *> *names = nil;
+  [self in:coordinator do:^(NSManagedObjectContext *context) {
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Vehicle"];
+    if (store) fetch.affectedStores = @[ store ];
+    names = [[[context executeFetchRequest:fetch error:NULL] valueForKey:@"name"] sortedArrayUsingSelector:@selector(compare:)];
+  }];
+  return names;
+}
+
+- (NSManagedObject *)vehicle:(NSUUID *)identifier ofStore:(NSPersistentStore *)store in:(NSManagedObjectContext *)context
+{
+  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Vehicle"];
+  fetch.predicate = [NSPredicate predicateWithFormat:@"id == %@", identifier];
+  fetch.affectedStores = @[ store ];
+  NSArray *found = [context executeFetchRequest:fetch error:NULL];
+  XCTAssertEqual(found.count, 1u);
+  return found.firstObject;
+}
+
+// Two stores of one coordinator with the same entities, each synced by an
+// engine of its own with a service of its own (a user's rows, and those
+// shared with them): what is in one store, the same key in both too, is
+// nothing to the other's engine.
+- (void)testBookkeepingInTheConfigurationOfEachStore
+{
+  // A model with the bookkeeping, and two configurations without it.
+  NSManagedObjectModel *model = OSTVehiclesModel(NO);
+  NSUInteger all = model.entities.count;
+  NSArray *own = @[ model.entitiesByName[@"Vehicle"], model.entitiesByName[@"Truck"] ];
+  for (NSString *configuration in @[ @"One", @"Other" ]) {
+    [model setEntities:own forConfiguration:configuration];
+    [ODataSyncEngine addBookkeepingToModel:model configuration:configuration];
+    [ODataSyncEngine addBookkeepingToModel:model configuration:configuration];
+  }
+  XCTAssertEqual(model.entities.count, all, @"made once");
+  for (NSString *configuration in @[ @"One", @"Other" ]) {
+    NSArray *names = [[model entitiesForConfiguration:configuration] valueForKey:@"name"];
+    XCTAssertEqual(names.count, all, @"%@: %@", configuration, names);
+    XCTAssertEqual([NSSet setWithArray:names].count, all);
+  }
+}
+
+- (void)testTwoStoresOfACoordinatorSyncApart
+{
+  NSURL *root = [NSURL URLWithString:@"http://example.test/odata/"];
+  NSPersistentStoreCoordinator *device = [self coordinatorWithModel:OSTVehiclesModel(NO)];
+  NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[[NSProcessInfo processInfo] globallyUniqueString]]];
+  [_files addObject:url];
+  NSPersistentStore *first = device.persistentStores.firstObject;
+  NSPersistentStore *second = [device addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:url
+                                                         options:@{ NSPersistentHistoryTrackingKey: @YES } error:NULL];
+  XCTAssertNotNil(second);
+  NSArray<NSPersistentStore *> *stores = @[ first, second ];
+  NSMutableArray<NSPersistentStoreCoordinator *> *servers = [NSMutableArray array];
+  NSMutableArray<ODataSyncEngine *> *engines = [NSMutableArray array];
+  NSMutableArray<ODataSyncService *> *services = [NSMutableArray array];
+  for (NSPersistentStore *store in stores) {
+    NSPersistentStoreCoordinator *server = [self coordinatorWithModel:OSTVehiclesModel(YES)];
+    ODataService *service = [[ODataService alloc] initWithPersistentStoreCoordinator:server serviceRoot:root];
+    [services addObject:[[ODataSyncService alloc] initWithService:service]];
+    ODataSyncEngine *engine = [[ODataSyncEngine alloc] initWithCoordinator:device];
+    engine.persistentStore = store;
+    // The same address, so the same remote by name: told apart by the store.
+    ODataSyncRemote *remote = [ODataSyncRemote remoteWithServiceRoot:root];
+    remote.transport = service;
+    [engine addRemote:remote];
+    [servers addObject:server];
+    [engines addObject:engine];
+  }
+  XCTAssertNotEqualObjects(engines[0].replicaID, engines[1].replicaID);
+
+  // One key at both services.
+  NSUUID *both = [NSUUID UUID], *car = [NSUUID UUID], *truck = [NSUUID UUID];
+  for (NSUInteger i = 0; i < 2; i++) {
+    [self in:servers[i] do:^(NSManagedObjectContext *context) {
+      NSManagedObject *one = [NSEntityDescription insertNewObjectForEntityForName:@"Vehicle" inManagedObjectContext:context];
+      [one setValue:both forKey:@"id"];
+      [one setValue:i ? @"Both, second" : @"Both, first" forKey:@"name"];
+    }];
+  }
+  // Made in one save: one put in the second store, one left to the first.
+  [self in:device do:^(NSManagedObjectContext *context) {
+    NSManagedObject *one = [NSEntityDescription insertNewObjectForEntityForName:@"Vehicle" inManagedObjectContext:context];
+    [one setValue:car forKey:@"id"];
+    [one setValue:@"Car" forKey:@"name"];
+    NSManagedObject *two = [NSEntityDescription insertNewObjectForEntityForName:@"Truck" inManagedObjectContext:context];
+    [context assignObject:two toPersistentStore:second];
+    [two setValue:truck forKey:@"id"];
+    [two setValue:@"Truck" forKey:@"name"];
+  }];
+  XCTAssertEqual(engines[0].pendingChanges.count, 1u, @"%@", engines[0].pendingChanges);
+  XCTAssertEqual(engines[1].pendingChanges.count, 1u, @"%@", engines[1].pendingChanges);
+  [self sync:engines[0]];
+  XCTAssertEqualObjects([self vehiclesIn:device store:first], (@[ @"Both, first", @"Car" ]));
+  XCTAssertEqualObjects([self vehiclesIn:device store:second], (@[ @"Truck" ]), @"a set read whole sweeps its own store");
+  [self sync:engines[1]];
+  XCTAssertEqualObjects([self vehiclesIn:device store:first], (@[ @"Both, first", @"Car" ]));
+  XCTAssertEqualObjects([self vehiclesIn:device store:second], (@[ @"Both, second", @"Truck" ]));
+  XCTAssertEqualObjects([self vehiclesIn:servers[0] store:nil], (@[ @"Both, first", @"Car" ]));
+  XCTAssertEqualObjects([self vehiclesIn:servers[1] store:nil], (@[ @"Both, second", @"Truck" ]));
+
+  // Changed in the second, with the first's made another thing in the same
+  // save; then gone from the first alone.
+  [self in:device do:^(NSManagedObjectContext *context) {
+    [[self vehicle:both ofStore:second in:context] setValue:@"Changed, second" forKey:@"name"];
+    [[self vehicle:car ofStore:first in:context] setValue:@"Van" forKey:@"name"];
+  }];
+  for (ODataSyncEngine *engine in engines) {
+    XCTAssertEqual(engine.pendingChanges.count, 1u, @"%@", engine.pendingChanges);
+    [self sync:engine];
+    XCTAssertEqual(engine.lastResult.uploaded, 1u, @"%@", engine.lastResult);
+    XCTAssertEqual(engine.lastResult.conflicts, 0u);
+  }
+  XCTAssertEqualObjects([self vehiclesIn:servers[0] store:nil], (@[ @"Both, first", @"Van" ]));
+  XCTAssertEqualObjects([self vehiclesIn:servers[1] store:nil], (@[ @"Changed, second", @"Truck" ]));
+  [self in:device do:^(NSManagedObjectContext *context) {
+    [context deleteObject:[self vehicle:both ofStore:first in:context]];
+  }];
+  for (ODataSyncEngine *engine in engines) [self sync:engine];
+  XCTAssertEqualObjects([self vehiclesIn:servers[0] store:nil], (@[ @"Van" ]));
+  XCTAssertEqualObjects([self vehiclesIn:servers[1] store:nil], (@[ @"Changed, second", @"Truck" ]));
+  // A change at a service reaches its own store, and what was deleted in
+  // the other is not deleted here.
+  [self in:servers[1] do:^(NSManagedObjectContext *context) {
+    NSManagedObject *one = [[context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Truck"] error:NULL] firstObject];
+    [one setValue:@"Lorry" forKey:@"name"];
+  }];
+  for (ODataSyncEngine *engine in engines) [self sync:engine];
+  XCTAssertEqualObjects([self vehiclesIn:device store:first], (@[ @"Van" ]));
+  XCTAssertEqualObjects([self vehiclesIn:device store:second], (@[ @"Changed, second", @"Lorry" ]));
+  XCTAssertEqual(engines[0].pendingChanges.count + engines[1].pendingChanges.count, 0u);
+}
+
 // An attribute holding a collection of values (a Transformable, its
 // OData.type a Collection(...)) goes up and comes down as an array: made on
 // a device, changed on another, each list replaced whole.
