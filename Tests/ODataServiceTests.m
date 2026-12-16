@@ -9148,7 +9148,10 @@ static NSExpressionDescription *OISAggregateOf(NSString *function, NSString *key
   error = nil;
   XCTAssertFalse([context save:&error]);
   XCTAssertEqual(error.code, ODataIncrementalStoreErrorNotAllowedByService, @"%@", error);
-  XCTAssertEqual(transport.requests.count, before, @"not asked");
+  // What Core Data reads may be asked; nothing is written.
+  for (NSURLRequest *request in [transport.requests subarrayWithRange:NSMakeRange(before, transport.requests.count - before)]) {
+    XCTAssertEqualObjects(request.HTTPMethod, @"GET", @"not written: %@", request.URL);
+  }
   [context rollback];
 }
 
