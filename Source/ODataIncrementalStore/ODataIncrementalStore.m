@@ -1464,9 +1464,10 @@ static void OISSetKeyPath(NSMutableDictionary *row, NSString *keyPath, id value)
       }
     }
   }
-  for (NSManagedObject *object in save.updatedObjects) {
-    if (![self checkCapabilitiesOf:object change:@"Update" error:error]) return nil;
-  }
+  // UpdateRestrictions are heeded below, for an object with something to
+  // send: one changed only as the inverse of a relationship written from
+  // its other side (a Language whose texts grew) sends nothing, and its
+  // set may well be read only.
   for (NSManagedObject *object in save.deletedObjects) {
     if (![self checkCapabilitiesOf:object change:@"Delete" error:error]) return nil;
   }
@@ -1485,6 +1486,7 @@ static void OISSetKeyPath(NSMutableDictionary *row, NSString *keyPath, id value)
   }
   for (NSManagedObject *object in save.updatedObjects) {
     OISWrite *write = [self writeForObject:object mode:OISWriteUpdate assigned:nil];
+    if ((write.body.count || write.references.count) && ![self checkCapabilitiesOf:object change:@"Update" error:error]) return nil;
     if (![self addPatchOf:write object:object to:operations error:error]) return nil;
     if (write.references.count) [referenced addObject:object];
   }

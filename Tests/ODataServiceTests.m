@@ -9095,6 +9095,54 @@ static NSExpressionDescription *OISAggregateOf(NSString *function, NSString *key
   }
 }
 
+// A category the service does not update still takes new products: the
+// product's POST binds it, and the category, changed only as the inverse,
+// has nothing to send. Renamed, it is refused, and nothing is sent.
+- (void)testAnObjectChangedOnlyAsAnInverseIsNotUpdated
+{
+  ODataEntitySetHandler *categories = [[ODataEntitySetHandler alloc] initWithEntity:OISCatalogEntity(@"Category")];
+  categories.allowsUpdate = NO;
+  [_service setHandler:categories forEntitySet:@"Categories"];
+  [ODataIncrementalStore registerStore];
+  OISRecordingTransport *transport = [[OISRecordingTransport alloc] init];
+  transport.next = _service;
+  NSPersistentStoreCoordinator *client = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:OISCatalogModel()];
+  NSError *error = nil;
+  XCTAssertNotNil([client addPersistentStoreWithType:[ODataIncrementalStore storeType] configuration:nil
+                                                 URL:[NSURL URLWithString:@"http://example.test/odata/"]
+                                             options:@{ ODataIncrementalStoreTransportOption: transport } error:&error], @"%@", error);
+  NSManagedObjectContext *context = [[NSManagedObjectContext alloc] init];
+  context.persistentStoreCoordinator = client;
+
+  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Category"];
+  fetch.predicate = [NSPredicate predicateWithFormat:@"id == 1"];
+  NSManagedObject *beverages = [[context executeFetchRequest:fetch error:&error] firstObject];
+  XCTAssertNotNil(beverages, @"%@", error);
+  NSManagedObject *coffee = [NSEntityDescription insertNewObjectForEntityForName:@"Product" inManagedObjectContext:context];
+  [coffee setValue:@70 forKey:@"id"];
+  [coffee setValue:@"Ipoh Coffee" forKey:@"name"];
+  [coffee setValue:beverages forKey:@"category"];
+  XCTAssertTrue([context.updatedObjects containsObject:beverages], @"changed as the inverse");
+  NSUInteger before = transport.requests.count;
+  XCTAssertTrue([context save:&error], @"%@", error);
+  for (NSURLRequest *request in [transport.requests subarrayWithRange:NSMakeRange(before, transport.requests.count - before)]) {
+    XCTAssertTrue([request.HTTPMethod isEqual:@"GET"] || [request.HTTPMethod isEqual:@"POST"], @"%@ %@", request.HTTPMethod, request.URL);
+    XCTAssertTrue([request.URL.path rangeOfString:@"Categories"].location == NSNotFound || [request.HTTPMethod isEqual:@"GET"],
+                  @"the category is not written: %@ %@", request.HTTPMethod, request.URL);
+  }
+  NSManagedObjectContext *backing = [[NSManagedObjectContext alloc] init];
+  backing.persistentStoreCoordinator = _coordinator;
+  XCTAssertEqualObjects([[[self productWithID:70 in:backing] valueForKey:@"category"] valueForKey:@"id"], @1, @"bound by its POST");
+
+  [beverages setValue:@"Drinks" forKey:@"name"];
+  before = transport.requests.count;
+  error = nil;
+  XCTAssertFalse([context save:&error]);
+  XCTAssertEqual(error.code, ODataIncrementalStoreErrorNotAllowedByService, @"%@", error);
+  XCTAssertEqual(transport.requests.count, before, @"not asked");
+  [context rollback];
+}
+
 #pragma mark Deep updates
 
 - (NSArray *)productIDsOf:(NSString *)path
