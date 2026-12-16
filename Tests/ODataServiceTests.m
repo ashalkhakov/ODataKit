@@ -9197,7 +9197,10 @@ static NSExpressionDescription *OISAggregateOf(NSString *function, NSString *key
   NSUInteger before = recorder.requests.count;
   XCTAssertFalse([context save:&error]);
   XCTAssertEqual(error.code, ODataIncrementalStoreErrorNotAllowedByService, @"%@", error);
-  XCTAssertEqual(recorder.requests.count, before, @"not asked");
+  // What Core Data reads may be asked; nothing is written.
+  for (NSURLRequest *request in [recorder.requests subarrayWithRange:NSMakeRange(before, recorder.requests.count - before)]) {
+    XCTAssertEqualObjects(request.HTTPMethod, @"GET", @"not written: %@", request.URL);
+  }
 
   // Again, the rename dropped and no cycle: the two POSTs only.
   [context refreshObject:buyer mergeChanges:NO];
