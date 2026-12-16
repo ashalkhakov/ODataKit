@@ -1448,6 +1448,21 @@ static void OISSetKeyPath(NSMutableDictionary *row, NSString *keyPath, id value)
 
 - (id)executeSave:(NSSaveChangesRequest *)save error:(NSError **)error
 {
+  id result = [self sendSave:save error:error];
+  if (!result && !_client.configuration.postOnObtainPermanentIDs) {
+    // The links -addInsertsOf: set aside to follow this save's POSTs go
+    // with it: saved again, its objects' links are set aside anew. (POSTed
+    // as their IDs were obtained, they are on the service, and their links
+    // still to send: kept.)
+    [_lock lock];
+    for (NSManagedObject *object in save.insertedObjects) [_deferred removeObjectForKey:object.objectID];
+    [_lock unlock];
+  }
+  return result;
+}
+
+- (id)sendSave:(NSSaveChangesRequest *)save error:(NSError **)error
+{
   NSMutableArray *operations = [NSMutableArray array];
   NSMutableArray *referenced = [NSMutableArray array];  // objects whose $ref requests may change their ETag
   for (NSManagedObject *object in save.insertedObjects) {
@@ -1464,9 +1479,10 @@ static void OISSetKeyPath(NSMutableDictionary *row, NSString *keyPath, id value)
       }
     }
   }
-  for (NSManagedObject *object in save.updatedObjects) {
-    if (![self checkCapabilitiesOf:object change:@"Update" error:error]) return nil;
-  }
+  // UpdateRestrictions are heeded below, for an object with something to
+  // send: one changed only as the inverse of a relationship written from
+  // its other side (a Language whose texts grew) sends nothing, and its
+  // set may well be read only.
   for (NSManagedObject *object in save.deletedObjects) {
     if (![self checkCapabilitiesOf:object change:@"Delete" error:error]) return nil;
   }
@@ -1485,6 +1501,7 @@ static void OISSetKeyPath(NSMutableDictionary *row, NSString *keyPath, id value)
   }
   for (NSManagedObject *object in save.updatedObjects) {
     OISWrite *write = [self writeForObject:object mode:OISWriteUpdate assigned:nil];
+    if ((write.body.count || write.references.count) && ![self checkCapabilitiesOf:object change:@"Update" error:error]) return nil;
     if (![self addPatchOf:write object:object to:operations error:error]) return nil;
     if (write.references.count) [referenced addObject:object];
   }
@@ -2310,11 +2327,9 @@ static BOOL OISKeyIsSet(id value)
   for (NSManagedObject *object in [self insertOrder:objects]) {
     OISWrite *write = [self writeForObject:object mode:OISWriteInsert assigned:nil];
     [_unposted removeObject:object.objectID];
-    if (write.deferred.count) {
-      [_lock lock];
-      _deferred[object.objectID] = [write.deferred copy];
-      [_lock unlock];
-    }
+    [_lock lock];
+    _deferred[object.objectID] = write.deferred.count ? [write.deferred copy] : nil;
+    [_lock unlock];
     if (![self addPostOf:write object:object to:operations error:error] || ![self addReferencesOf:write to:operations error:error]) {
       ok = NO;
       break;
