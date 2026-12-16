@@ -2486,12 +2486,10 @@ static OTSpan *OISSpanNamed(NSArray<OTSpan *> *spans, NSString *name)
   XCTAssertEqualObjects([[self productWithID:1 in:backing] valueForKey:@"unitPrice"], [NSDecimalNumber decimalNumberWithString:@"18"]);
 }
 
-// New objects that refer to each other, saved in one change set (keys the
-// client's, #56): a cycle (a contact shipping to an address that is the
-// contact's) and a one-to-one (a customer and their card). The bind that
-// closes each waits until its target is posted, whatever order the
-// inserts come in; all of it one $batch.
-- (void)testNewObjectsReferringToEachOtherInOneChangeSet
+// Contacts and their addresses (a contact ships to one of its own: a
+// cycle), customers and their cards (a one-to-one): new objects that
+// refer to each other (#56).
+static NSManagedObjectModel *OISCyclesModel(void)
 {
   NSAttributeDescription *(^attribute)(NSString *, NSAttributeType, BOOL) = ^(NSString *name, NSAttributeType type, BOOL key) {
     NSAttributeDescription *a = [[NSAttributeDescription alloc] init];
@@ -2535,6 +2533,17 @@ static OTSpan *OISSpanNamed(NSArray<OTSpan *> *spans, NSString *name)
   card.properties = @[ attribute(@"id", NSInteger32AttributeType, YES), attribute(@"number", NSStringAttributeType, NO), holder ];
   NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
   model.entities = entities;
+  return model;
+}
+
+// New objects that refer to each other, saved in one change set (keys the
+// client's, #56): a cycle (a contact shipping to an address that is the
+// contact's) and a one-to-one (a customer and their card). The bind that
+// closes each waits until its target is posted, whatever order the
+// inserts come in; all of it one $batch.
+- (void)testNewObjectsReferringToEachOtherInOneChangeSet
+{
+  NSManagedObjectModel *model = OISCyclesModel();
   _coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
   NSError *error = nil;
   XCTAssertNotNil([_coordinator addPersistentStoreWithType:NSInMemoryStoreType configuration:nil URL:nil options:nil error:&error], @"%@", error);
@@ -9141,6 +9150,66 @@ static NSExpressionDescription *OISAggregateOf(NSString *function, NSString *key
   XCTAssertEqual(error.code, ODataIncrementalStoreErrorNotAllowedByService, @"%@", error);
   XCTAssertEqual(transport.requests.count, before, @"not asked");
   [context rollback];
+}
+
+// A save refused once its new objects' links were set aside to follow
+// their POSTs (keys the client's, one change set): the links set aside
+// go with it. Saved again without the cycle, nothing is sent for a link
+// no longer there.
+- (void)testARefusedSaveLeavesNoLinksToFollow
+{
+  NSManagedObjectModel *model = OISCyclesModel();
+  _coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+  NSError *error = nil;
+  XCTAssertNotNil([_coordinator addPersistentStoreWithType:NSInMemoryStoreType configuration:nil URL:nil options:nil error:&error], @"%@", error);
+  _service = [[ODataService alloc] initWithPersistentStoreCoordinator:_coordinator serviceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
+  ODataEntitySetHandler *customers = [[ODataEntitySetHandler alloc] initWithEntity:model.entitiesByName[@"Customer"]];
+  customers.allowsUpdate = NO;
+  [_service setHandler:customers forEntitySet:@"Customers"];
+
+  [ODataIncrementalStore registerStore];
+  OISRecordingTransport *recorder = [[OISRecordingTransport alloc] init];
+  recorder.next = _service;
+  NSPersistentStoreCoordinator *client = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+  NSDictionary *options = @{ ODataIncrementalStoreTransportOption: recorder, ODataIncrementalStorePostOnObtainPermanentIDsOption: @NO };
+  XCTAssertNotNil([client addPersistentStoreWithType:[ODataIncrementalStore storeType] configuration:nil
+                                                 URL:[NSURL URLWithString:@"http://example.test/odata/"]
+                                             options:options error:&error], @"%@", error);
+  NSManagedObjectContext *context = [[NSManagedObjectContext alloc] init];
+  context.persistentStoreCoordinator = client;
+  NSManagedObject *buyer = [NSEntityDescription insertNewObjectForEntityForName:@"Customer" inManagedObjectContext:context];
+  [buyer setValue:@9 forKey:@"id"];
+  [buyer setValue:@"Ann" forKey:@"name"];
+  XCTAssertTrue([context save:&error], @"%@", error);
+
+  // A contact shipping to its own new address (a link that follows the
+  // POSTs), saved with a rename the service does not take: refused.
+  NSManagedObject *person = [NSEntityDescription insertNewObjectForEntityForName:@"Contact" inManagedObjectContext:context];
+  [person setValue:@1 forKey:@"id"];
+  NSManagedObject *home = [NSEntityDescription insertNewObjectForEntityForName:@"Address" inManagedObjectContext:context];
+  [home setValue:@1 forKey:@"id"];
+  [home setValue:person forKey:@"contact"];
+  [person setValue:home forKey:@"shippingAddress"];
+  [buyer setValue:@"Anne" forKey:@"name"];
+  NSUInteger before = recorder.requests.count;
+  XCTAssertFalse([context save:&error]);
+  XCTAssertEqual(error.code, ODataIncrementalStoreErrorNotAllowedByService, @"%@", error);
+  XCTAssertEqual(recorder.requests.count, before, @"not asked");
+
+  // Again, the rename dropped and no cycle: the two POSTs only.
+  [context refreshObject:buyer mergeChanges:NO];
+  [person setValue:nil forKey:@"shippingAddress"];
+  before = recorder.requests.count;
+  error = nil;
+  XCTAssertTrue([context save:&error], @"%@", error);
+  NSMutableString *sent = [NSMutableString string];
+  for (NSURLRequest *request in [recorder.requests subarrayWithRange:NSMakeRange(before, recorder.requests.count - before)]) {
+    [sent appendFormat:@"%@ %@\n", request.HTTPMethod, request.URL];
+    if (request.HTTPBody) [sent appendString:[[NSString alloc] initWithData:request.HTTPBody encoding:NSUTF8StringEncoding]];
+  }
+  XCTAssertFalse([sent containsString:@"$ref"], @"no link set aside by the refused save: %@", sent);
+  XCTAssertEqualObjects([self get:@"Addresses(1)/Contact/Id/$value"].text, @"1");
+  XCTAssertEqual([self get:@"Contacts(1)/ShippingAddress"].status, 204, @"none");
 }
 
 #pragma mark Deep updates
