@@ -9155,6 +9155,98 @@ static NSExpressionDescription *OISAggregateOf(NSString *function, NSString *key
   [context rollback];
 }
 
+// An entity whose only attribute is its key (a currency known by its
+// code), expanded under a prefetched to-many: its key-only row is its
+// whole row, and is cached. Not asked for again, one request each
+// (ODataKit-Cappuccino #13).
+- (void)testAnEntityWhoseOnlyAttributeIsItsKeyIsCachedFromItsExpansion
+{
+  NSAttributeDescription *(^attribute)(NSString *, NSAttributeType, BOOL) = ^(NSString *name, NSAttributeType type, BOOL key) {
+    NSAttributeDescription *a = [[NSAttributeDescription alloc] init];
+    a.name = name;
+    a.attributeType = type;
+    a.optional = !key;
+    if (key) a.userInfo = @{ @"OData.key": @"YES" };
+    return a;
+  };
+  NSRelationshipDescription *(^relationship)(NSString *, NSEntityDescription *, BOOL) = ^(NSString *name, NSEntityDescription *destination, BOOL many) {
+    NSRelationshipDescription *r = [[NSRelationshipDescription alloc] init];
+    r.name = name;
+    r.destinationEntity = destination;
+    r.maxCount = many ? 0 : 1;
+    r.optional = YES;
+    r.deleteRule = NSNullifyDeleteRule;
+    return r;
+  };
+  NSEntityDescription *(^entity)(NSString *) = ^(NSString *name) {
+    NSEntityDescription *e = [[NSEntityDescription alloc] init];
+    e.name = name;
+    e.managedObjectClassName = @"NSManagedObject";
+    return e;
+  };
+  NSEntityDescription *order = entity(@"Order"), *quote = entity(@"Quote"), *currency = entity(@"Currency");
+  currency.userInfo = @{ @"OData.entitySet": @"Currencies" };
+  NSRelationshipDescription *quotes = relationship(@"quotes", quote, YES), *of = relationship(@"order", order, NO);
+  quotes.inverseRelationship = of;
+  of.inverseRelationship = quotes;
+  NSRelationshipDescription *priced = relationship(@"priceCurrency", currency, NO), *pricing = relationship(@"quotes", quote, YES);
+  priced.inverseRelationship = pricing;
+  pricing.inverseRelationship = priced;
+  order.properties = @[ attribute(@"id", NSInteger32AttributeType, YES), quotes ];
+  quote.properties = @[ attribute(@"id", NSInteger32AttributeType, YES), attribute(@"amount", NSDoubleAttributeType, NO), of, priced ];
+  currency.properties = @[ attribute(@"code", NSStringAttributeType, YES), pricing ];
+  NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
+  model.entities = @[ order, quote, currency ];
+
+  _coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+  NSError *error = nil;
+  XCTAssertNotNil([_coordinator addPersistentStoreWithType:NSInMemoryStoreType configuration:nil URL:nil options:nil error:&error], @"%@", error);
+  NSManagedObjectContext *backing = [[NSManagedObjectContext alloc] init];
+  backing.persistentStoreCoordinator = _coordinator;
+  NSManagedObject *kzt = [NSEntityDescription insertNewObjectForEntityForName:@"Currency" inManagedObjectContext:backing];
+  [kzt setValue:@"KZT" forKey:@"code"];
+  NSManagedObject *usd = [NSEntityDescription insertNewObjectForEntityForName:@"Currency" inManagedObjectContext:backing];
+  [usd setValue:@"USD" forKey:@"code"];
+  NSManagedObject *first = [NSEntityDescription insertNewObjectForEntityForName:@"Order" inManagedObjectContext:backing];
+  [first setValue:@1 forKey:@"id"];
+  for (NSInteger i = 1; i <= 3; i++) {
+    NSManagedObject *q = [NSEntityDescription insertNewObjectForEntityForName:@"Quote" inManagedObjectContext:backing];
+    [q setValue:@(i) forKey:@"id"];
+    [q setValue:@(100 * i) forKey:@"amount"];
+    [q setValue:first forKey:@"order"];
+    [q setValue:(i == 2 ? usd : kzt) forKey:@"priceCurrency"];
+  }
+  XCTAssertTrue([backing save:&error], @"%@", error);
+  _service = [[ODataService alloc] initWithPersistentStoreCoordinator:_coordinator serviceRoot:[NSURL URLWithString:@"http://example.test/odata/"]];
+
+  [ODataIncrementalStore registerStore];
+  OISRecordingTransport *recorder = [[OISRecordingTransport alloc] init];
+  recorder.next = _service;
+  NSPersistentStoreCoordinator *client = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+  XCTAssertNotNil([client addPersistentStoreWithType:[ODataIncrementalStore storeType] configuration:nil
+                                                 URL:[NSURL URLWithString:@"http://example.test/odata/"]
+                                             options:@{ ODataIncrementalStoreTransportOption: recorder } error:&error], @"%@", error);
+  NSManagedObjectContext *context = [[NSManagedObjectContext alloc] init];
+  context.persistentStoreCoordinator = client;
+
+  for (NSArray *paths in @[ @[ @"quotes", @"quotes.priceCurrency" ], @[ @"quotes" ] ]) {
+    [context reset];
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:@"Order"];
+    fetch.relationshipKeyPathsForPrefetching = paths;
+    NSUInteger before = recorder.requests.count;
+    NSArray *orders = [context executeFetchRequest:fetch error:&error];
+    XCTAssertEqual(orders.count, 1u, @"%@", error);
+    NSMutableSet *codes = [NSMutableSet set];
+    for (NSManagedObject *q in [orders.firstObject valueForKey:@"quotes"]) [codes addObject:[q valueForKeyPath:@"priceCurrency.code"] ?: @"(none)"];
+    XCTAssertEqualObjects(codes, ([NSSet setWithObjects:@"KZT", @"USD", nil]), @"%@", paths);
+    NSMutableArray *asked = [NSMutableArray array];
+    for (NSURLRequest *request in [recorder.requests subarrayWithRange:NSMakeRange(before, recorder.requests.count - before)]) {
+      [asked addObject:request.URL.absoluteString];
+    }
+    XCTAssertEqual(asked.count, 1u, @"%@: the orders, their quotes and currencies in one request: %@", paths, asked);
+  }
+}
+
 // A save refused once its new objects' links were set aside to follow
 // their POSTs (keys the client's, one change set): the links set aside
 // go with it. Saved again without the cycle, nothing is sent for a link
