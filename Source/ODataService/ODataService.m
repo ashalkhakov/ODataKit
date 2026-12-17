@@ -4823,9 +4823,43 @@ static NSNumber *OISScalarReturnValue(NSInvocation *invocation, char type)
   return permissions;
 }
 
+// An operation bound to a collection, or unbound, has no row to hold
+// call.<Name> on: it is decided without one, the bound entity's relation
+// (one of claims and the service's relations) or the service's
+// (docs/permissions.md). One bound to a row is decided on it, when it is
+// called (-invokeOperationWith:).
+- (BOOL)holdsCallWithNoRow
+{
+  OISServedOperation *operation = self.operation;
+  if (operation.boundEntity && !operation.boundToCollection) return YES;
+  OISAuthorization *authorization = self.service.authorization;
+  if (!authorization) return YES;
+  NSString *relation = [@"call." stringByAppendingString:operation.name];
+  HSPrincipal *principal = self.request.principal;
+  if (!operation.boundEntity) {
+    if (![authorization serviceDefines:relation] || [authorization principal:principal holdsOnService:relation]) return YES;
+    [self fail:403 message:[NSString stringWithFormat:@"That needs the relation %@ on the service", relation]];
+    return NO;
+  }
+  NSEntityDescription *entity = [self.entity isKindOfEntity:operation.boundEntity] ? self.entity : operation.boundEntity;
+  if (![authorization entity:entity defines:relation]) return YES;
+  NSString *set = [self.service entitySetForEntity:OISRootEntity(entity)];
+  if ([authorization relation:relation needsARowOf:entity]) {
+    // Not decided, and so not held (ODataService.operationProblems says so).
+    [self fail:403 message:[NSString stringWithFormat:@"%@'s %@ is decided on a row, and %@ is bound to the collection",
+                                                      entity.name, relation, operation.name]];
+    return NO;
+  }
+  NSPredicate *holding = [authorization predicateForRelation:relation entity:entity principal:principal];
+  if (!holding || [holding evaluateWithObject:nil]) return YES;
+  [self fail:403 message:[NSString stringWithFormat:@"That needs the relation %@ on %@", relation, set]];
+  return NO;
+}
+
 - (void)invokeOperation
 {
   if (![self permitsAll:[self permissionsOfOperation]]) return;
+  if (![self holdsCallWithNoRow]) return;
   NSArray *values = [self operationValues];
   if (!values) return;
   NSMutableArray *lookups = [NSMutableArray array];
@@ -5743,7 +5777,19 @@ static NSNumber *OISScalarReturnValue(NSInvocation *invocation, char type)
 - (NSArray *)operationProblems
 {
   [self prepare];
-  return self.catalog.problems;
+  // An operation bound to a collection whose call.<Name> is decided on a
+  // row: no one may call it.
+  NSMutableArray *problems = [self.catalog.problems mutableCopy] ?: [NSMutableArray array];
+  for (OISServedOperation *operation in self.catalog.operations) {
+    if (!operation.boundEntity || !operation.boundToCollection) continue;
+    NSString *relation = [@"call." stringByAppendingString:operation.name];
+    if (![self.authorization entity:operation.boundEntity defines:relation]) continue;
+    if (![self.authorization relation:relation needsARowOf:operation.boundEntity]) continue;
+    [problems addObject:[NSString stringWithFormat:@"%@ is bound to the collection of %@, whose %@ is decided on a row (direct, from, where): "
+                                                    "no one may call it",
+                                                   operation.signature, operation.boundEntity.name, relation]];
+  }
+  return problems;
 }
 
 - (NSArray *)metadataProblems

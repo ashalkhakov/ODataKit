@@ -40,6 +40,15 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray<NSString *> *)identitiesOfPrincipal:(nullable HSPrincipal *)principal;
 // Whether the entity (or a super-entity) defines the relation.
 - (BOOL)entity:(NSEntityDescription *)entity defines:(NSString *)relation;
+// Whether the service (Service) defines the relation, and whether the
+// principal holds it.
+- (BOOL)serviceDefines:(NSString *)relation;
+- (BOOL)principal:(nullable HSPrincipal *)principal holdsOnService:(NSString *)relation;
+// Whether the entity's relation is decided only on a row: a term of it, or
+// of a relation of the entity it names, reads one (direct, from, where).
+// One that is not, its claims and the service's relations only, is decided
+// with no row (an operation bound to a collection).
+- (BOOL)relation:(NSString *)relation needsARowOf:(NSEntityDescription *)entity;
 // The rows of the entity on which the principal holds the relation; nil
 // when the entity defines no such relation (no limit).
 - (nullable NSPredicate *)predicateForRelation:(NSString *)relation

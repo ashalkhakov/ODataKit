@@ -248,8 +248,18 @@ What this gives:
   too.
 - **Deletes:** `delete` on the row. A `$ref` (link or unlink) needs
   `update` on the row whose navigation property it is.
-- **Operations:** an operation bound to a row needs `call.<Name>` on it
-  (its unqualified name, e.g. `call.Ship`).
+- **Operations:** an operation needs `call.<Name>` (its unqualified name,
+  e.g. `call.Ship`), where it is defined:
+  - Bound to a row: the entity's, on that row.
+  - Bound to a collection (a class method): the entity's, decided with no
+    row. So its terms may be only claims, relations `on = service`, and
+    the entity's relations made of those. A `direct`, `from` or `where`
+    term needs a row. Such a `call.<Name>` is held by no one, so the
+    operation is refused (`403`), and `operationProblems` names it.
+  - Unbound (an import): the service's, `Service`'s `call.<Name>`.
+
+  An operation whose `call.<Name>` is not defined is not limited by
+  relations.
 - **ODataSync's `MergeAttributes`:** a merge is an update, and is allowed
   as one is: the set allows updates, the caller has its `updateScopes`, and
   holds `update` on the row.
