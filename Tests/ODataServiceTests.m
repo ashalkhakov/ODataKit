@@ -9723,7 +9723,8 @@ static NSExpressionDescription *OISAggregateOf(NSString *function, NSString *key
   NSManagedObjectModel *model = [OISCatalogModel() conformsToProtocol:@protocol(NSCopying)]
       ? [OISCatalogModel() copy]
       : [[NSManagedObjectModel alloc] initWithContentsOfURL:OISCatalogModelURL()];
-  model.entitiesByName[@"Product"].managedObjectClassName = @"OISServedProduct";
+  NSEntityDescription *product = model.entitiesByName[@"Product"];
+  product.managedObjectClassName = @"OISServedProduct";
   [self serveModel:model];
   _service.serviceOperations = [[OISCatalogOperations alloc] init];
   _service.permissions = [self permissions:@"{ Version = 1;\n"
