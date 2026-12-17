@@ -2744,15 +2744,21 @@ static NSString *OISCastInContext(id context)
 
 // Whether an inline entity carries more than its key. A key-only one
 // ($select=Key) names the entity; caching it would replace a good row
-// with an empty one.
+// with an empty one. An entity whose only attributes are its key has no
+// more to carry: its key is the whole row, and is cached (a currency
+// known by its code, expanded two levels down, would else be asked for
+// again, one request each).
 - (BOOL)payloadIsWhole:(NSDictionary *)payload entity:(NSEntityDescription *)entity
 {
   NSMutableSet *keys = [NSMutableSet set];
   for (NSAttributeDescription *key in [_mapper keyAttributesForEntity:entity]) [keys addObject:key.name];
+  NSUInteger others = 0;
   for (NSAttributeDescription *attr in entity.attributesByName.allValues) {
-    if (![keys containsObject:attr.name] && payload[[_mapper propertyForAttribute:attr]]) return YES;
+    if ([keys containsObject:attr.name]) continue;
+    others++;
+    if (payload[[_mapper propertyForAttribute:attr]]) return YES;
   }
-  return NO;
+  return others == 0;
 }
 
 #pragma mark - Streams
