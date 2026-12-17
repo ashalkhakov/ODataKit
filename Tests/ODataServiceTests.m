@@ -9714,6 +9714,60 @@ static NSExpressionDescription *OISAggregateOf(NSString *function, NSString *key
   XCTAssertEqualObjects([self get:@"Products(2)"].json[@"UnitPrice"], @19, @"not raised");
 }
 
+// An operation bound to a collection, or unbound, has no row: its
+// call.<Name> is decided without one, the bound entity's (claims, the
+// service's relations) or the service's (#103). One decided on a row
+// cannot be, for a collection: no one may call it, and the service says so.
+- (void)testGrantsOnCollectionAndUnboundOperations
+{
+  NSManagedObjectModel *model = [OISCatalogModel() conformsToProtocol:@protocol(NSCopying)]
+      ? [OISCatalogModel() copy]
+      : [[NSManagedObjectModel alloc] initWithContentsOfURL:OISCatalogModelURL()];
+  NSEntityDescription *product = model.entitiesByName[@"Product"];
+  product.managedObjectClassName = @"OISServedProduct";
+  [self serveModel:model];
+  _service.serviceOperations = [[OISCatalogOperations alloc] init];
+  _service.permissions = [self permissions:@"{ Version = 1;\n"
+    "  Service = { manager = ( { claim = roles; value = manager; } ); \"call.CountProductsCheaperThanPrice\" = ( { relation = manager; } ); };\n"
+    "  Entities = { Product = {\n"
+    "    buyer = ( { claim = roles; value = buyer; } );\n"
+    "    \"call.PricierThanPrice\" = ( { relation = manager; on = service; }, { relation = buyer; } );\n"
+    "  }; };\n"
+    "}"];
+  XCTAssertEqualObjects(_service.metadataProblems, @[]);
+  XCTAssertEqualObjects(_service.operationProblems, @[]);
+  NSInteger (^status)(NSString *, NSArray *, NSString *) = ^NSInteger(NSString *email, NSArray *roles, NSString *path) {
+    return [self as:email claims:roles ? @{ @"roles": roles } : @{} send:@"GET" path:path body:nil headers:nil].status;
+  };
+  NSString *pricier = @"Products/Default.PricierThanPrice(Price=19)";
+  OISServiceResponse *refused = [self as:@"eve@example.org" claims:@{} send:@"GET" path:pricier body:nil headers:nil];
+  XCTAssertEqual(refused.status, 403, @"%@", refused.text);
+  XCTAssertTrue([refused.json[@"error"][@"message"] containsString:@"call.PricierThanPrice"], @"%@", refused.text);
+  XCTAssertEqual(status(nil, nil, pricier), 403, @"no one");
+  XCTAssertEqual(status(@"eve@example.org", @[ @"manager" ], pricier), 200, @"the service's manager");
+  XCTAssertEqual(status(@"eve@example.org", @[ @"buyer" ], pricier), 200, @"the entity's buyer");
+  XCTAssertEqual(status(@"eve@example.org", nil, @"Categories(1)/Products/Default.PricierThanPrice(Price=18)"), 403, @"a category's");
+  XCTAssertEqual(status(@"eve@example.org", @[ @"buyer" ], @"Categories(1)/Products/Default.PricierThanPrice(Price=18)"), 200);
+
+  NSString *count = @"CountProductsCheaperThanPrice(Price=19)";
+  OISServiceResponse *unbound = [self as:@"eve@example.org" claims:@{ @"roles": @[ @"buyer" ] } send:@"GET" path:count body:nil headers:nil];
+  XCTAssertEqual(unbound.status, 403, @"%@", unbound.text);
+  XCTAssertTrue([unbound.json[@"error"][@"message"] containsString:@"call.CountProductsCheaperThanPrice"], @"%@", unbound.text);
+  XCTAssertEqual(status(@"eve@example.org", @[ @"manager" ], count), 200);
+
+  // Decided on a row (a where): not for a collection.
+  _service.permissions = [self permissions:@"{ Version = 1; Entities = { Product = {\n"
+    "  \"call.PricierThanPrice\" = ( { claim = roles; value = manager; }, { where = \"unitPrice > 0\"; } );\n"
+    "}; }; }"];
+  XCTAssertEqualObjects(_service.metadataProblems, @[]);
+  XCTAssertEqual(_service.operationProblems.count, 1u, @"%@", _service.operationProblems);
+  XCTAssertTrue([_service.operationProblems.firstObject containsString:@"call.PricierThanPrice"], @"%@", _service.operationProblems);
+  OISServiceResponse *undecided = [self as:@"eve@example.org" claims:@{ @"roles": @[ @"manager" ] } send:@"GET" path:pricier body:nil headers:nil];
+  XCTAssertEqual(undecided.status, 403, @"%@", undecided.text);
+  XCTAssertTrue([undecided.json[@"error"][@"message"] containsString:@"decided on a row"], @"%@", undecided.text);
+  XCTAssertEqual(status(@"eve@example.org", nil, count), 200, @"a call.<Name> the service does not define: open");
+}
+
 // What the permissions cannot say of the model is a problem: the service's
 // (metadataProblems), and the file's own (-problemsWithModel:, offline).
 - (void)testPermissionsThatDoNotFitAreProblems

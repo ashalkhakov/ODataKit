@@ -502,6 +502,34 @@ typedef NS_ENUM(NSInteger, OISRelationTermKind) {
   return [self termsOf:relation entity:entity] != nil;
 }
 
+static NSArray<OISRelationTerm *> *OISEveryTerm(NSArray<OISRelationTerm *> *terms);
+
+- (BOOL)serviceDefines:(NSString *)relation
+{
+  return _service[relation] != nil;
+}
+
+- (BOOL)relation:(NSString *)relation needsARowOf:(NSEntityDescription *)entity
+{
+  return [self relation:relation needsARowOf:entity seen:[NSMutableSet set]];
+}
+
+- (BOOL)relation:(NSString *)relation needsARowOf:(NSEntityDescription *)entity seen:(NSMutableSet *)seen
+{
+  // Met again: it adds nothing (and holds nothing, -formatForRelation:…).
+  if ([seen containsObject:relation]) return NO;
+  [seen addObject:relation];
+  BOOL needs = NO;
+  for (OISRelationTerm *term in OISEveryTerm([self termsOf:relation entity:entity] ?: @[])) {
+    if (term.kind == OISTermClaim || (term.kind == OISTermComputed && term.onService)) continue;
+    if (term.kind == OISTermComputed && ![self relation:term.relation needsARowOf:entity seen:seen]) continue;
+    needs = YES;
+    break;
+  }
+  [seen removeObject:relation];
+  return needs;
+}
+
 // The terms, with each all's own in its place: what they name, whichever
 // way they are joined.
 static NSArray<OISRelationTerm *> *OISEveryTerm(NSArray<OISRelationTerm *> *terms)
@@ -621,6 +649,11 @@ static BOOL OISClaimHolds(HSPrincipal *principal, NSString *claim, id value)
     if (OISClaimValueIs(item, value)) return YES;
   }
   return NO;
+}
+
+- (BOOL)principal:(HSPrincipal *)principal holdsOnService:(NSString *)relation
+{
+  return [self principal:principal holdsOnService:relation seen:[NSMutableSet set]];
 }
 
 // A relation of the service: held by the principal, or not.
