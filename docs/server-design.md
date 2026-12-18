@@ -688,11 +688,14 @@ Sequences (a new integer key: the largest read once, then counted on),
 Insert, Update, Delete, Link and Unlink, Merge (a deep update's nested
 entity: an Update of the one it names, else an Insert), Temporal, and
 Commit (the save), with the read of what the write answers with. It runs
-in phases: every read, through the handlers; every check (If-Match, a
-nested `@odata.etag`, the key and what is immutable unchanged, what the
-set allows); then the writes, through the handlers, the ones a write
-depends on first; then the save. So a request that fails a check asks no
-handler to write anything. A handler that answers later stops the plan
+in phases: every read, through the handlers; every check of the rows as
+they are (If-Match, a nested `@odata.etag`, the key and what is immutable
+unchanged, what the set allows, an update's and a delete's relation);
+then the writes, through the handlers, the ones a write depends on
+first, into the request's context; then the relations, on the rows as
+the writes left them (`docs/permissions.md`), rolled back when one is
+refused; then the save. So a request that fails a check of the first
+kind asks no handler to write anything. A handler that answers later stops the plan
 until it answers; it goes on from the top, and nothing asked is asked
 again. With `explains`, `POST`, `PATCH`, `PUT` and `DELETE` on
 `$explain/…` answer with the plan and write nothing; an action is `Call`,

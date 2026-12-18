@@ -115,10 +115,11 @@ Vehicle = {
     sign-in), give it no permissions file in that mode.
   - Or make the open mode sign in as someone, and give that someone an
     `admin` claim that `Service` grants everything through.
-- **`insert` sees the row as the client sent it.** The check runs before
-  your handler's insert, so it cannot depend on a value your handler stamps
-  (`owner`, `enteredBy`, `madeBy`). For "anyone signed in", write
-  `insert = where $user.@count > 0`.
+- **`insert` sees the row as your handler leaves it.** The check runs
+  after your handler's insert and before the save, so it can depend on a
+  value your handler stamps (`owner`, `enteredBy`, `madeBy`). So do
+  nothing in a handler's insert or update that a rollback cannot undo
+  (mail, another service): a refused request is rolled back.
 - **Define `insert` wherever you define `read`.** A `PATCH` to a key the
   caller cannot see is an upsert. With no `insert` relation to refuse it,
   it makes a second row with the hidden row's key.
@@ -133,11 +134,12 @@ Vehicle = {
 - **Updates are checked twice:** on the row as it is and as it will be.
   Moving a record to another vehicle needs `update` there as well. That
   replaces hand-written "moved: theirs to write there too" checks.
-- **A new row** (a new record with its new answers) decides for the rows
-  reached through it: their `insert` is not checked against it, and its
-  own `insert` is. New means made in the same request, or by an earlier
-  request of the same atomic change set (bound by key, as ODataSync and
-  the desktop send them), not a row your handler made.
+- **A new row grants nothing by being new.** A new record's answers are
+  checked against the record as the request makes it, with what the
+  handler stamped on it: so state who may add them as a fact of the
+  record (`Enterer = where enteredBy.email IN $user`), not as "added with
+  it". The answer is the same whether they come with the record, later in
+  the same change set, or a day later.
 - **No `%` outside quotes in `where` text.** There are no format
   arguments (`$user` is the caller), so the check reports one. Inside
   quotes, `%` is plain text. Quote a `where` in the file (`where = "…";`): OpenStep text needs
@@ -219,11 +221,11 @@ user = "user.email"; };`
 | Entity | Relations |
 |---|---|
 | Vehicle | `Owner = where owner.email IN $user` · `Driver = [user] or Owner` · `read = Driver` · `insert = where $user.@count > 0` · `update = Owner` · `delete = Owner` |
-| Record (and its kinds) | `Owner = Owner from vehicle` · `Driver = Driver from vehicle` · `read = Driver` · `insert = Driver` · `update = Owner` · `delete = Owner` |
+| Record (and its kinds) | `Owner = Owner from vehicle` · `Driver = Driver from vehicle` · `Enterer = where enteredBy.email IN $user` · `read = Driver` · `insert = Driver` · `update = Owner` · `delete = Owner` |
 | VehicleDriver, VehicleWasValuedOnDateAtMoney | `read = Driver from vehicle` · `insert`, `update`, `delete = Owner from vehicle` |
-| ServiceItem | `read = read from service` · `insert`, `update`, `delete = Owner from service` |
+| ServiceItem | `read = read from service` · `insert = Owner from service or Enterer from service` · `update`, `delete = Owner from service` |
 | Answer | the same, through `inspection` |
-| Attachment | `read = read from record or read from stockItem` · `insert`, `update`, `delete = Owner from record or Owner from stockItem` (StockItem's `Owner`: section 6) |
+| Attachment | `read = read from record or read from stockItem` · `insert = Owner from record or Enterer from record or Owner from stockItem` · `update`, `delete = Owner from record or Owner from stockItem` (StockItem's `Owner`: section 6) |
 | Rescheduling | `read = Driver from reminder` · `insert = Driver from reminder` · `update`, `delete = Owner from reminder` |
 | Checklist | `Keeper = where user.email IN $user` · `read = Keeper or read from inspections` · `insert = where $user.@count > 0` · `update`, `delete = Keeper` |
 | Question | `Keeper = Keeper from checklist` · `read = read from checklist` · `insert`, `update`, `delete = Keeper` |
@@ -235,9 +237,10 @@ user = "user.email"; };`
   them" is `insert = Driver`, `update = Owner`. Moving a record to another
   vehicle is checked there too.
 - **Things of a record** (`LBOfRecordHandler`):
-  - "added with a new record of one's own" holds because a new row
-    decides: the new record's own `insert = Driver`, whether its things
-    come in the same request or later in the same change set;
+  - "added with a new record of one's own" is `Enterer from record`: the
+    record's `enteredBy`, which `LBRecordHandler` stamps before the check
+    runs. It holds with the record, later in the same change set, or
+    later still;
   - otherwise it's the vehicle owner's.
 
 **Notes**

@@ -428,6 +428,11 @@ ODATASERVICE_EXPORT NSString * const ODataUserInfoETag;  // @"OData.etag"
 - (nullable NSManagedObject *)objectWithKey:(NSDictionary<NSString *, id> *)key
                                     request:(ODataRequest *)request
                                       reply:(ODataReply *)reply;
+// The writes, in the request's context. The relations (docs/permissions.md)
+// are checked on the rows as these leave them, before the save, and a
+// refused request is rolled back: so what is stamped here (an owner) is
+// seen by the check, and nothing done here should be what a rollback
+// cannot undo (mail, another service's write).
 - (nullable NSManagedObject *)insertObjectWithValues:(NSDictionary<NSString *, id> *)values
                                              request:(ODataRequest *)request
                                                reply:(ODataReply *)reply;

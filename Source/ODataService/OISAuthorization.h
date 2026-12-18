@@ -54,28 +54,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSPredicate *)predicateForRelation:(NSString *)relation
                                         entity:(NSEntityDescription *)entity
                                      principal:(nullable HSPrincipal *)principal;
-// The same, its from terms through these relationships of the row itself
-// held: the rows they reach are made in the same request, and their own
-// insert decides for what goes through them. The rest of the relation
-// (its where terms, an all's other terms) still decides on the row.
-- (nullable NSPredicate *)predicateForRelation:(NSString *)relation
-                                        entity:(NSEntityDescription *)entity
-                                     principal:(nullable HSPrincipal *)principal
-                                   heldThrough:(nullable NSSet<NSString *> *)relationships;
-// The relationships the relation goes through (its from terms, its
-// computed relations' too): a new row's, made in the same request, decides
-// there.
-- (NSSet<NSString *> *)relationshipsOfRelation:(NSString *)relation entity:(NSEntityDescription *)entity;
 // What the principal holds, as a version: changes when a tuple of theirs
 // is added, removed or changed (a delta link's scope version).
 - (nullable NSString *)versionForPrincipal:(nullable HSPrincipal *)principal context:(NSManagedObjectContext *)context;
-@end
-
-// A row, or a row to be: its values, and the object's for the rest (an
-// update's values over the object; an insert's, over nothing).
-@interface OISRowToBe : NSObject
-- (instancetype)initWithValues:(NSDictionary<NSString *, id> *)values object:(nullable NSManagedObject *)object NS_DESIGNATED_INITIALIZER;
-- (instancetype)init NS_UNAVAILABLE;
 @end
 
 NS_ASSUME_NONNULL_END
