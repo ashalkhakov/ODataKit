@@ -225,27 +225,30 @@ What this gives:
   path, by key, `$expand`, `$count`, binds and `$ref`, delta entries. A
   handler that adds its own predicate ANDs it with `super`'s. Rows the
   caller cannot see are not there: `404`.
-- **Inserts:** checked in the write check pass, before anything is written.
-  The caller must hold `insert` on the row as its values make it, e.g.
-  `manager from warehouse` through the warehouse it is bound to. A row
-  that reaches its object through a new row leaves the decision to that
-  row's own `insert`, which was checked when it was made. A new row is
-  one made in the same request (a deep insert), or by an earlier request
-  of the same atomic change set and bound by its key: a client that
-  sends each row as its own request (ODataSync does) is answered as one
-  that nests them. A row the server's own code made (a handler, a save
-  hook) does not count, since no `insert` checked it; neither does one
-  made outside the change set, which is saved and simply there. In a
-  change set, a row whose `insert` reaches its object through a to-one
-  not bound yet (a later request binds it: ODataSync sends a cycle's
-  other row first, a contact's address before the contact, and links
-  them after) is decided as the change set ends, on the row as it is
-  then: through a row the change set made, by that row's insert; else the
-  relation must hold, or the whole change set is refused (403). This rule
-  is ODataKit's: Zanzibar checks writes, not creation.
-- **Updates:** the caller must hold `update` on the row as it is, *and* as
-  it will be. Moving a location to another warehouse needs `update` there
-  too.
+- **Writes, as Zanzibar's Check:** a write is checked on its rows as the
+  request leaves them. The handlers make and change the rows in the
+  request's context; then every row is checked; then the save. A refused
+  row rolls the whole request back (403), so nothing of it is saved. The
+  same facts get the same answer, whatever the request's shape: a
+  location nested in its warehouse's `POST`, posted after it in the same
+  change set, or posted on its own later.
+- **Inserts:** the caller must hold `insert` on the new row as it is in
+  the context: its values, what your handler stamped (an `owner`, an
+  `enteredBy`), and the rows it reaches, new ones too. A line nested in a
+  new order reaches that order, its customer, and the tuples made with it
+  (a `WarehouseStaff` row posted with its warehouse makes its user a
+  manager there). Being new grants nothing: what a new row decides for the
+  rows under it is what it is, e.g. its catalog's owner.
+- **Change sets:** checked once, as the change set ends, on every row its
+  requests made or changed, every link bound. A client that sends each
+  row as its own request and links them after (ODataSync sends a cycle's
+  other row first, a contact's address before the contact) is answered as
+  one that nests them. One refused row refuses the whole change set (403).
+- **Updates:** the caller must hold `update` on the row as it is (before
+  the handlers change it), *and* as it will be (as they leave it). Moving a
+  location to another warehouse needs `update` there too. A row made
+  earlier in the same change set has no "as it is": its `insert` decides,
+  on the row as the change set leaves it.
 - **Deletes:** `delete` on the row. A `$ref` (link or unlink) needs
   `update` on the row whose navigation property it is.
 - **Operations:** an operation needs `call.<Name>` (its unqualified name,

@@ -804,24 +804,6 @@ static BOOL OISClaimHolds(HSPrincipal *principal, NSString *claim, id value)
   return @"FALSEPREDICATE";
 }
 
-- (NSSet<NSString *> *)relationshipsOfRelation:(NSString *)relation entity:(NSEntityDescription *)entity
-{
-  NSMutableSet *through = [NSMutableSet set];
-  NSMutableArray *pending = [NSMutableArray arrayWithObject:relation];
-  NSMutableSet *done = [NSMutableSet set];
-  while (pending.count) {
-    NSString *name = pending.lastObject;
-    [pending removeLastObject];
-    if ([done containsObject:name]) continue;
-    [done addObject:name];
-    for (OISRelationTerm *term in OISEveryTerm([self termsOf:name entity:entity] ?: @[])) {
-      if (term.kind == OISTermFrom) [through addObject:term.through];
-      if (term.kind == OISTermComputed && !term.onService) [pending addObject:term.relation];
-    }
-  }
-  return through;
-}
-
 - (NSString *)versionForPrincipal:(HSPrincipal *)principal context:(NSManagedObjectContext *)context
 {
   if (!_sources.count && !_service.count) return nil;
@@ -852,33 +834,6 @@ static BOOL OISClaimHolds(HSPrincipal *principal, NSString *claim, id value)
     hash *= 1099511628211ULL;
   }
   return [NSString stringWithFormat:@"g%016llx", (unsigned long long)hash];
-}
-
-@end
-
-@implementation OISRowToBe {
-  NSDictionary *_values;
-  NSManagedObject *_object;
-}
-
-- (instancetype)initWithValues:(NSDictionary *)values object:(NSManagedObject *)object
-{
-  if (!(self = [super init])) return nil;
-  _values = [values copy] ?: @{};
-  _object = object;
-  return self;
-}
-
-- (id)valueForKey:(NSString *)key
-{
-  id value = _values[key];
-  if (value) return value == [NSNull null] ? nil : value;
-  return [_object valueForKey:key];
-}
-
-- (id)valueForUndefinedKey:(NSString *)key
-{
-  return nil;
 }
 
 @end

@@ -389,32 +389,17 @@ static void OISAppendText(NSMutableData *data, NSString *text)
   OISMarkChangeSetContext(_groupContext);
 }
 
-// The inserts the change set's requests left to its end
-// (OISDeferredInsertChecks): each on its row as it is now, its links
-// bound. One that reaches its object through a row the change set made is
-// that row's to decide, as in one request; else the relation must hold.
-// nil, or the first that does not, said.
-- (NSString *)refusedDeferredInsertIn:(NSManagedObjectContext *)context
+// Zanzibar's Check of every row the change set's requests made or
+// changed, as they are now, every link bound (OISRefusedWriteIn): nil, or
+// the first refused, said.
+- (NSString *)refusedWriteIn:(NSManagedObjectContext *)context
 {
-  OISAuthorization *authorization = _service.authorization;
-  NSSet<NSManagedObjectID *> *made = OISRowsMadeIn(context);
-  for (NSManagedObjectID *objectID in OISDeferredInsertChecks(context)) {
-    NSManagedObject *row = [context existingObjectWithID:objectID error:NULL];
-    if (!row || row.isDeleted) continue;
-    BOOL throughNew = NO;
-    for (NSString *name in [authorization relationshipsOfRelation:@"insert" entity:row.entity]) {
-      NSRelationshipDescription *relationship = row.entity.relationshipsByName[name];
-      if (!relationship || [relationship isToMany]) continue;
-      NSManagedObject *through = [row valueForKey:name];
-      if (through && [made containsObject:through.objectID] && ![OISDeferredInsertChecks(context) containsObject:through.objectID]) throughNew = YES;
-    }
-    if (throughNew) continue;
-    NSPredicate *holding = [authorization predicateForRelation:@"insert" entity:row.entity principal:_principal];
-    if (holding && ![holding evaluateWithObject:row]) {
-      return [NSString stringWithFormat:@"That needs the relation insert on a new entity of %@", [_service entitySetForEntity:row.entity] ?: row.entity.name];
-    }
-  }
-  return nil;
+  NSString *relation = nil;
+  NSManagedObject *row = OISRefusedWriteIn(context, _service, _principal, &relation);
+  if (!row) return nil;
+  NSString *set = [_service entitySetForEntity:OISRootEntity(row.entity)] ?: row.entity.name;
+  return [NSString stringWithFormat:row.isInserted ? @"That needs the relation %@ on a new entity of %@" : @"That needs the relation %@ on an entity of %@",
+                                    relation, set];
 }
 
 // All of it, or none: saved when every request succeeded, else rolled back.
@@ -432,7 +417,7 @@ static void OISAppendText(NSMutableData *data, NSString *text)
       @autoreleasepool {
         NSError *e = nil;
         @try {
-          NSString *refused = [self refusedDeferredInsertIn:context];
+          NSString *refused = [self refusedWriteIn:context];
           if (refused) e = [NSError errorWithDomain:ODataServiceErrorDomain code:403 userInfo:@{ NSLocalizedDescriptionKey: refused }];
           saved = !refused && (!context.hasChanges || OISTimedSave(self->_service, context, self.span, nil, &e));
           if (saved) [self answerGroupAgain];

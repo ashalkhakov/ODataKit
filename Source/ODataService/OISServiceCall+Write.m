@@ -4,9 +4,11 @@
 // A write's plan (docs/write-plan.md): made from the request and its body
 // before anything is done, then run as databases run DML. Every read the
 // write needs (the rows it refers to, the rows it changes, the keys it
-// counts on from) goes through the handlers first; then every check; then
-// the writes, through the handlers, the ones a write depends on first;
-// then the save; then what it answers with, as a read.
+// counts on from) goes through the handlers first; then the checks of
+// the rows as they are; then the writes, through the handlers, the ones a
+// write depends on first, into the request's context; then the checks of
+// the rows as the writes left them (Zanzibar's Check, on what is in the
+// context); then the save; then what it answers with, as a read.
 
 #import "ODataServiceInternal.h"
 #import "OISPlan.h"
@@ -34,23 +36,7 @@ static BOOL OISIsIntegerAttribute(NSAttributeDescription *attribute)
   return type == NSInteger16AttributeType || type == NSInteger32AttributeType || type == NSInteger64AttributeType;
 }
 
-// The rows the context's inserts made, each checked as it was (its own
-// insert, or the row made with it deciding), by their object IDs: a change
-// set's requests share the context, so a later one's insert under such a
-// row is decided by that row's, as under a row made in the same request.
-static char OISMadeInContextKey;
-
-static NSMutableSet<NSManagedObjectID *> *OISMadeIn(NSManagedObjectContext *context, BOOL create)
-{
-  NSMutableSet *made = objc_getAssociatedObject(context, &OISMadeInContextKey);
-  if (!made && create) {
-    made = [NSMutableSet set];
-    objc_setAssociatedObject(context, &OISMadeInContextKey, made, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  }
-  return made;
-}
-
-static char OISChangeSetContextKey, OISDeferredInsertsKey;
+static char OISChangeSetContextKey, OISWrittenKey;
 
 void OISMarkChangeSetContext(NSManagedObjectContext *context)
 {
@@ -62,33 +48,48 @@ BOOL OISIsChangeSetContext(NSManagedObjectContext *context)
   return [objc_getAssociatedObject(context, &OISChangeSetContextKey) boolValue];
 }
 
-static NSMutableArray<NSManagedObjectID *> *OISDeferredIn(NSManagedObjectContext *context, BOOL create)
+// The rows the context's writes made or changed, in order, each checked
+// once they are all in it (OISRefusedWriteIn).
+static NSMutableArray<NSManagedObject *> *OISWrittenIn(NSManagedObjectContext *context, BOOL create)
 {
-  NSMutableArray *deferred = objc_getAssociatedObject(context, &OISDeferredInsertsKey);
-  if (!deferred && create) {
-    deferred = [NSMutableArray array];
-    objc_setAssociatedObject(context, &OISDeferredInsertsKey, deferred, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  NSMutableArray *written = objc_getAssociatedObject(context, &OISWrittenKey);
+  if (!written && create) {
+    written = [NSMutableArray array];
+    objc_setAssociatedObject(context, &OISWrittenKey, written, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
-  return deferred;
+  return written;
 }
 
-NSArray<NSManagedObjectID *> *OISDeferredInsertChecks(NSManagedObjectContext *context)
+static void OISAddWritten(NSManagedObjectContext *context, id row)
 {
-  return [OISDeferredIn(context, NO) copy] ?: @[];
+  if (![row isKindOfClass:[NSManagedObject class]]) return;
+  NSMutableArray *written = OISWrittenIn(context, YES);
+  if ([written indexOfObjectIdenticalTo:row] == NSNotFound) [written addObject:row];
 }
 
-NSSet<NSManagedObjectID *> *OISRowsMadeIn(NSManagedObjectContext *context)
+NSManagedObject *OISRefusedWriteIn(NSManagedObjectContext *context, ODataService *service, HSPrincipal *principal, NSString **relation)
 {
-  return [OISMadeIn(context, NO) copy] ?: [NSSet set];
+  NSArray *written = [OISWrittenIn(context, NO) copy];
+  [OISWrittenIn(context, NO) removeAllObjects];
+  for (NSManagedObject *row in written) {
+    if (row.managedObjectContext != context || row.isDeleted) continue;
+    // A row made here is judged as made, however it was changed after.
+    NSString *name = row.isInserted ? @"insert" : @"update";
+    NSPredicate *holding = [service.authorization predicateForRelation:name entity:row.entity principal:principal];
+    if (holding && ![holding evaluateWithObject:row]) {
+      if (relation) *relation = name;
+      return row;
+    }
+  }
+  return nil;
 }
 
 NSManagedObject *OISRowMadeInChangeSet(NSManagedObjectContext *context, NSEntityDescription *entity, NSPredicate *byKey)
 {
   if (!context || !OISIsChangeSetContext(context)) return nil;
   NSString *root = OISRootEntity(entity).name;
-  for (NSManagedObjectID *objectID in OISMadeIn(context, NO)) {
-    NSManagedObject *made = [context existingObjectWithID:objectID error:NULL];
-    if (!made || made.isDeleted || ![OISRootEntity(made.entity).name isEqualToString:root]) continue;
+  for (NSManagedObject *made in context.insertedObjects) {
+    if (made.isDeleted || ![OISRootEntity(made.entity).name isEqualToString:root]) continue;
     if ([byKey evaluateWithObject:made]) return made;
   }
   return nil;
@@ -1449,31 +1450,9 @@ static BOOL OISConditionAllows(NSString *condition, NSString *current)
       return YES;
     }
     case OISPlanInsert: {
+      // The relation insert is checked on the row as it is made, with all
+      // the request makes (OISRefusedWriteIn).
       if (![self permitsTo:OISAccessInsert entity:node.entity]) return NO;
-      // The relation insert, on the row to be: as its values reach (a bound
-      // warehouse); through a row made in this request too, its own insert
-      // decides, and through one an earlier request of the change set made
-      // (bound by its key), not saved yet.
-      BOOL throughNew = NO, unbound = NO;
-      NSSet *made = OISMadeIn(self.request.context, NO);
-      for (NSString *name in [self.service.authorization relationshipsOfRelation:@"insert" entity:node.entity]) {
-        id value = node.values[name];
-        if (!value || value == [NSNull null]) unbound = YES;
-        if (![value isKindOfClass:[OISPlanNode class]]) continue;
-        if (OISIsWrite(value)) throughNew = YES;
-        NSManagedObject *bound = made.count ? [self resultOf:value] : nil;
-        if ([bound isKindOfClass:[NSManagedObject class]] && bound.isInserted && [made containsObject:bound.objectID]) throughNew = YES;
-      }
-      OISRowToBe *row = [[OISRowToBe alloc] initWithValues:[self rowsIn:node.values object:nil] object:nil];
-      if (!throughNew) {
-        /* In a change set, a to-one the relation reaches through not bound
-           yet: decided as the change set ends (OISDeferredInsertChecks),
-           when a later request may have bound it. */
-        NSPredicate *holding = unbound && OISIsChangeSetContext(self.request.context)
-            ? [self.service.authorization predicateForRelation:@"insert" entity:node.entity principal:self.request.principal] : nil;
-        if (holding && ![holding evaluateWithObject:row]) self.planMemo[OISWriteKey(@"d", node)] = @YES;
-        else if (![self holds:@"insert" on:row entity:node.entity existing:nil]) return NO;
-      }
       NSMutableDictionary *keys = [NSMutableDictionary dictionary];
       for (NSString *name in node.sequences) keys[name] = [self nextKeyOf:node.sequences[name]];
       self.planMemo[OISWriteKey(@"k", node)] = keys;
@@ -1494,21 +1473,12 @@ static BOOL OISConditionAllows(NSString *condition, NSString *current)
         }
         // Anything it changes, named or dynamic properties alike.
         if (values.count && ![self permitsTo:OISAccessUpdate entity:object.entity]) return NO;
-        // The relation update, on the row as it is and as it will be (one
-        // moved to another warehouse needs it there too).
-        // A row this change set made (ODataSync links a cycle's rows after
-        // inserting them): no row as it was to guard, it is judged by its
-        // insert as the change set ends, on the row as it is then.
-        BOOL madeHere = values.count && OISIsChangeSetContext(self.request.context)
-                        && [OISMadeIn(self.request.context, NO) containsObject:object.objectID];
-        if (madeHere) {
-          if (![OISDeferredIn(self.request.context, YES) containsObject:object.objectID])
-            [OISDeferredIn(self.request.context, YES) addObject:object.objectID];
-        } else if (values.count) {
-          if (![self holds:@"update" on:object entity:object.entity existing:object]) return NO;
-          OISRowToBe *after = [[OISRowToBe alloc] initWithValues:[self rowsIn:values object:object] object:object];
-          if (![self holds:@"update" on:after entity:object.entity existing:object]) return NO;
-        }
+        // The relation update, on the row as it is: as it will be, once
+        // the request has changed it (OISRefusedWriteIn; one moved to
+        // another warehouse needs it there too). A row this change set made
+        // has no row as it was to guard: its insert decides, on the row as
+        // the change set leaves it.
+        if (values.count && !object.isInserted && ![self holds:@"update" on:object entity:object.entity existing:object]) return NO;
         [all addObject:values];
       }
       self.planMemo[OISWriteKey(@"v", node)] = all;
@@ -1535,7 +1505,7 @@ static BOOL OISConditionAllows(NSString *condition, NSString *current)
       NSManagedObject *holder = [self resultOf:node.target];
       if (![self allows:node object:holder]) return NO;
       if (![self permitsTo:OISAccessUpdate entity:holder.entity ?: node.target.entity]) return NO;
-      if (holder && ![self holds:@"update" on:holder entity:holder.entity existing:holder]) return NO;
+      if (holder && !holder.isInserted && ![self holds:@"update" on:holder entity:holder.entity existing:holder]) return NO;
       if (!node.member || OISIsWrite(node.member)) return YES;
       NSManagedObject *member = [self resultOf:node.member];
       if (member && ![member.entity isKindOfEntity:node.relationship.destinationEntity]) {
@@ -1767,6 +1737,28 @@ static BOOL OISConditionAllows(NSString *condition, NSString *current)
   if (mine) [pairs addObjectsFromArray:mine];
 }
 
+// Zanzibar's Check of every row the request made or changed, as the
+// handlers left them in the context, before anything else is done with
+// them: each new row's relation insert, each changed row's update (as
+// it was, it was checked before). A change set's are checked as it ends.
+// NO, the context rolled back, once one is refused (answered).
+- (BOOL)authorizeWritten
+{
+  NSManagedObjectContext *context = self.request.context;
+  if (OISIsChangeSetContext(context) || self.planMemo[@"authorized"]) return YES;
+  NSString *relation = nil;
+  NSManagedObject *refused = OISRefusedWriteIn(context, self.service, self.request.principal, &relation);
+  if (refused) {
+    NSString *what = refused.isInserted ? [NSString stringWithFormat:@"a new entity of %@", [self.service entitySetForEntity:OISRootEntity(refused.entity)]]
+                                        : [self canonicalPathOf:refused];
+    [context rollback];
+    [self fail:403 message:[NSString stringWithFormat:@"That needs the relation %@ on %@", relation, what]];
+    return NO;
+  }
+  self.planMemo[@"authorized"] = @YES;
+  return YES;
+}
+
 // The dynamic properties the write gives, asked of each open type's
 // handler at once. NO until each has answered (or once one failed).
 - (BOOL)writeDynamicPropertiesUnder:(OISPlanNode *)commit
@@ -1824,9 +1816,7 @@ static BOOL OISConditionAllows(NSString *condition, NSString *current)
       if (!made) return nil;
       written = [self objectAnswered:made what:@"created" entity:node.entity];
       if (!written) return nil;
-      if ([written isKindOfClass:[NSManagedObject class]]) [OISMadeIn(self.request.context, YES) addObject:[written objectID]];
-      if ([written isKindOfClass:[NSManagedObject class]] && self.planMemo[OISWriteKey(@"d", node)])
-        [OISDeferredIn(self.request.context, YES) addObject:[written objectID]];
+      OISAddWritten(self.request.context, written);
       if (node.values[OISDynamicKey]) self.planMemo[OISWriteKey(@"y", node)] = @[ @[ written, node.values[OISDynamicKey] ] ];
       break;
     }
@@ -1850,6 +1840,7 @@ static BOOL OISConditionAllows(NSString *condition, NSString *current)
         if (!changed) return nil;
         NSManagedObject *row = [self objectAnswered:changed what:@"updated" entity:object.entity];
         if (!row) return nil;
+        OISAddWritten(self.request.context, row);
         [rows addObject:row];
       }
       written = rows;
@@ -1891,6 +1882,7 @@ static BOOL OISConditionAllows(NSString *condition, NSString *current)
       if (!changed) return nil;
       written = [self objectAnswered:changed what:@"updated" entity:holder.entity];
       if (!written) return nil;
+      OISAddWritten(self.request.context, written);
       break;
     }
     case OISPlanTemporal: {
@@ -1928,6 +1920,7 @@ static BOOL OISConditionAllows(NSString *condition, NSString *current)
       break;
     }
     case OISPlanCommit:
+      if (![self authorizeWritten]) return nil;
       if (![self writeDynamicPropertiesUnder:node]) return nil;
       if (![self save]) return nil;
       written = @YES;

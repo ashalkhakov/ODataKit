@@ -263,8 +263,8 @@ typedef NS_ENUM(NSInteger, OISTargetKind) {
 // and with it the ETag the part answered (#58).
 - (void)answersAgain:(NSManagedObject *)object withBody:(BOOL)withBody;
 // Zanzibar's Check, where the row's entity defines the relation
-// (docs/permissions.md): YES when the caller holds it on the row (or the
-// row to be: an OISRowToBe), or the entity defines none. Refused: 404 for
+// (docs/permissions.md): YES when the caller holds it on the row, or the
+// entity defines none. Refused: 404 for
 // a row the caller cannot see (existing, not read), else 403; answered.
 - (BOOL)holds:(NSString *)relation on:(id)row entity:(NSEntityDescription *)entity existing:(nullable NSManagedObject *)existing;
 - (nullable NSData *)dataForResponseJSON:(id)json;
@@ -493,17 +493,18 @@ typedef NS_ENUM(NSInteger, OISStoreAsk) { OISAskObjects, OISAskCount, OISAskGrou
 - (void)addWritesOf:(OISPlanNode *)node into:(NSMutableDictionary *)permissions;
 @end
 
-// A change set's (an atomicity group's) context: its requests share it.
-// An insert there whose relation insert reaches its object through a
-// to-one not bound yet (a client that sends each row as its own request
-// binds it by a later one: ODataSync, a cycle's other row first) is
-// checked as the change set ends, on the row as it is then, rather than
-// refused as it is made.
+// A change set's (an atomicity group's) context: its requests share it,
+// and its writes are checked once, as it ends (OISRefusedWriteIn), when a
+// later request may have bound what an earlier one's rows reach (ODataSync
+// sends a cycle's rows first, and links them after).
 void OISMarkChangeSetContext(NSManagedObjectContext *context);
 BOOL OISIsChangeSetContext(NSManagedObjectContext *context);
-// Those inserts, by their objects' IDs; and the rows the change set made.
-NSArray<NSManagedObjectID *> *OISDeferredInsertChecks(NSManagedObjectContext *context);
-NSSet<NSManagedObjectID *> *OISRowsMadeIn(NSManagedObjectContext *context);
+// Zanzibar's Check of what the context's writes made and changed, since
+// it was last asked, on the rows as they are in it: a row made, the
+// relation insert; a row changed, update. The first refused, with the
+// relation it needs; nil when every row is allowed.
+NSManagedObject * _Nullable OISRefusedWriteIn(NSManagedObjectContext *context, ODataService *service,
+                                              HSPrincipal * _Nullable principal, NSString * _Nullable * _Nullable relation);
 // A row an earlier request of the change set made, of the entity (its
 // root's), as the key says: the caller's to bind to and to change, though
 // the read it is seen by reaches through a link a later request makes

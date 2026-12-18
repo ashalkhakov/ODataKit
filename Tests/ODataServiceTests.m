@@ -9839,64 +9839,108 @@ static NSExpressionDescription *OISAggregateOf(NSString *function, NSString *key
   XCTAssertEqualObjects([[ODataPermissions permissionsWithPropertyList:@{ @"Version": @1 } error:NULL] problemsWithModel:model], @[]);
 }
 
-// A row an earlier request of the same change set made, bound by its key,
-// decides for what is added under it, as a row made in the same request
-// does (#64): its own insert was checked. Not a row the handler made, nor
-// one a request outside the change set made (saved, it is there).
-- (void)testAChangeSetsNewRowDecidesForItsChildren
+// Zanzibar's Check of a new row, on the row as the request leaves it in
+// the context: the same facts get the same answer, whatever the request's
+// shape (a deep insert, a change set, one request after another). A row
+// reaches the new rows it is made with, and they decide by what they are
+// (their catalog's owner, a tuple made with them), not by being new.
+- (void)testANewRowIsCheckedAsTheRequestLeavesIt
 {
   [self serveWarehouses];
   _service.permissions = [self permissions:@"{ Version = 1;\n"
     "  Tuples = { WarehouseStaff = { object = warehouse; relation = role; user = \"user.email\"; }; };\n"
     "  Entities = {\n"
-    "    Catalog = { insert = ( { where = \"$user.@count > 0\"; } ); };\n"
+    "    Catalog = {\n"
+    "      owner = ( { where = \"owner.email IN $user\"; } );\n"
+    "      read = ( { where = \"$user.@count > 0\"; } );\n"
+    "    };\n"
     "    Warehouse = {\n"
-    "      manager = ( { direct = YES; } );\n"
+    "      owner = ( { relation = owner; from = catalog; } );\n"
+    "      manager = ( { direct = YES; }, { relation = owner; } );\n"
     "      read = ( { where = \"$user.@count > 0\"; } );\n"
     "      insert = ( { where = \"$user.@count > 0\"; } );\n"
     "    };\n"
+    "    WarehouseStaff = { insert = ( { relation = owner; from = warehouse; } ); };\n"
     "    Location = {\n"
     "      read = ( { relation = read; from = warehouse; } );\n"
-    "      insert = ( { relation = manager; from = warehouse; } );\n"
+    "      insert = ( { all = ( { relation = manager; from = warehouse; }, { where = \"name != 'Bad'\"; } ); } );\n"
     "    };\n"
     "  };\n"
     "}"];
   XCTAssertEqualObjects(_service.metadataProblems, @[]);
-  [_service setHandler:[[OISCatalogsWithAWarehouse alloc] initWithEntity:_coordinator.managedObjectModel.entitiesByName[@"Catalog"]]
-          forEntitySet:@"Catalogs"];
-  NSArray *(^statuses)(NSArray *) = ^NSArray *(NSArray *requests) {
-    OISServiceResponse *r = [self as:@"eve@example.org" claims:@{} send:@"POST" path:@"$batch" body:@{ @"requests": requests }
+  NSArray *(^statuses)(NSString *, NSArray *) = ^NSArray *(NSString *who, NSArray *requests) {
+    OISServiceResponse *r = [self as:who claims:@{} send:@"POST" path:@"$batch" body:@{ @"requests": requests }
                              headers:@{ @"Prefer": @"odata.continue-on-error" }];
     XCTAssertEqual(r.status, 200, @"%@", r.text);
     return [r.json[@"responses"] valueForKey:@"status"];
   };
+  NSDictionary *(^warehouse)(NSNumber *, NSArray *) = ^NSDictionary *(NSNumber *key, NSArray *locations) {
+    NSMutableDictionary *body = [@{ @"Id": key, @"Name": [NSString stringWithFormat:@"W%@", key], @"Catalog@odata.bind": @"Catalogs(1)" } mutableCopy];
+    if (locations) body[@"Locations"] = locations;
+    return body;
+  };
+  NSDictionary *(^location)(NSNumber *, NSString *, NSNumber *) = ^NSDictionary *(NSNumber *key, NSString *name, NSNumber *in) {
+    NSMutableDictionary *body = [@{ @"Id": key, @"Name": name } mutableCopy];
+    if (in) body[@"Warehouse@odata.bind"] = [NSString stringWithFormat:@"Warehouses(%@)", in];
+    return body;
+  };
+  // Every shape, for ann (the catalog's owner, so the new warehouse's)
+  // and ben (no grant on it): with the warehouse (a deep insert), after it
+  // in the same change set, after it in a request of its own.
+  NSArray *(^shapes)(NSString *, NSNumber *) = ^NSArray *(NSString *who, NSNumber *base) {
+    NSInteger n = base.integerValue;
+    OISServiceResponse *deep = [self as:who claims:@{} send:@"POST" path:@"Warehouses"
+                                   body:warehouse(@(n), @[ location(@(n * 10), @"L", nil) ]) headers:nil];
+    NSArray *changeSet = statuses(who, @[
+      @{ @"id": @"w", @"atomicityGroup": @"g", @"method": @"post", @"url": @"Warehouses", @"body": warehouse(@(n + 1), nil) },
+      @{ @"id": @"l", @"atomicityGroup": @"g", @"method": @"post", @"url": @"Locations", @"body": location(@(n * 10 + 1), @"L", @(n + 1)) },
+    ]);
+    NSArray *apart = statuses(who, @[
+      @{ @"id": @"w", @"method": @"post", @"url": @"Warehouses", @"body": warehouse(@(n + 2), nil) },
+      @{ @"id": @"l", @"method": @"post", @"url": @"Locations", @"body": location(@(n * 10 + 2), @"L", @(n + 2)) },
+    ]);
+    return @[ @(deep.status), changeSet.lastObject, apart.lastObject ];
+  };
+  XCTAssertEqualObjects(shapes(@"ann@example.org", @20), (@[ @201, @201, @201 ]));
+  XCTAssertEqualObjects(shapes(@"ben@example.org", @30), (@[ @403, @403, @403 ]));
+  // Refused, nothing of it is saved: not the warehouse it came with.
+  XCTAssertEqual([self as:@"ann@example.org" send:@"GET" path:@"Warehouses(30)" body:nil].status, 404);
+  XCTAssertEqual([self as:@"ann@example.org" send:@"GET" path:@"Warehouses(32)" body:nil].status, 200, @"a request of its own");
 
-  // In one change set: the warehouse, then a location in it, bound by key.
-  XCTAssertEqualObjects(statuses(@[
-    @{ @"id": @"w", @"atomicityGroup": @"g", @"method": @"post", @"url": @"Warehouses",
-       @"body": @{ @"Id": @9, @"Name": @"Eve's", @"Catalog@odata.bind": @"Catalogs(1)" } },
-    @{ @"id": @"l", @"atomicityGroup": @"g", @"method": @"post", @"url": @"Locations",
-       @"body": @{ @"Id": @20, @"Name": @"E1", @"Warehouse@odata.bind": @"Warehouses(9)" } },
-  ]), (@[ @201, @201 ]));
-  // Each its own request: the warehouse is there, and eve is no manager of it.
-  XCTAssertEqualObjects(statuses(@[
-    @{ @"id": @"w", @"method": @"post", @"url": @"Warehouses",
-       @"body": @{ @"Id": @10, @"Name": @"Eve's too", @"Catalog@odata.bind": @"Catalogs(1)" } },
-    @{ @"id": @"l", @"method": @"post", @"url": @"Locations",
-       @"body": @{ @"Id": @21, @"Name": @"E2", @"Warehouse@odata.bind": @"Warehouses(10)" } },
-  ]), (@[ @201, @403 ]));
-  // A warehouse the handler made with a catalog: no insert of eve's made it.
-  XCTAssertEqualObjects(statuses(@[
-    @{ @"id": @"c", @"atomicityGroup": @"g", @"method": @"post", @"url": @"Catalogs", @"body": @{ @"Id": @5, @"Name": @"Eve's" } },
-    @{ @"id": @"l", @"atomicityGroup": @"g", @"method": @"post", @"url": @"Locations",
-       @"body": @{ @"Id": @22, @"Name": @"S1", @"Warehouse@odata.bind": @"Warehouses(11)" } },
-  ]), (@[ @424, @403 ]));
-  // An existing warehouse, in a change set or not: eve is no manager there.
-  XCTAssertEqualObjects(statuses(@[
-    @{ @"id": @"l", @"atomicityGroup": @"g", @"method": @"post", @"url": @"Locations",
-       @"body": @{ @"Id": @23, @"Name": @"A9", @"Warehouse@odata.bind": @"Warehouses(1)" } },
-  ]), (@[ @403 ]));
-  XCTAssertEqualObjects([self namesAs:@"eve@example.org" path:@"Locations"], (@[ @"A1", @"B1", @"E1" ]));
+  // A location's own where decides as well, in every shape.
+  OISServiceResponse *bad = [self as:@"ann@example.org" claims:@{} send:@"POST" path:@"Warehouses"
+                                body:warehouse(@40, @[ location(@400, @"Fine", nil), location(@401, @"Bad", nil) ]) headers:nil];
+  XCTAssertEqual(bad.status, 403, @"%@", bad.text);
+  XCTAssertTrue([bad.json[@"error"][@"message"] containsString:@"insert"], @"%@", bad.text);
+
+  // A tuple made with the warehouse grants on it: ann makes ben its
+  // manager, and ben's locations under it are his to make.
+  OISServiceResponse *staffed = [self as:@"ann@example.org" claims:@{} send:@"POST" path:@"Warehouses"
+                                    body:@{ @"Id": @50, @"Name": @"Ben's", @"Catalog@odata.bind": @"Catalogs(1)",
+                                            @"Staffs": @[ @{ @"Id": @50, @"Role": @"manager", @"User@odata.bind": @"Users(2)" } ] }
+                                 headers:nil];
+  XCTAssertEqual(staffed.status, 201, @"%@", staffed.text);
+  XCTAssertEqual(([self as:@"ben@example.org" send:@"POST" path:@"Locations" body:location(@500, @"B", @50)].status), 201);
+  // Not one ben makes himself: a tuple's insert is its warehouse's owner's.
+  OISServiceResponse *himself = [self as:@"ben@example.org" claims:@{} send:@"POST" path:@"Warehouses"
+                                    body:@{ @"Id": @51, @"Name": @"Ben's own", @"Catalog@odata.bind": @"Catalogs(1)",
+                                            @"Staffs": @[ @{ @"Id": @51, @"Role": @"manager", @"User@odata.bind": @"Users(2)" } ],
+                                            @"Locations": @[ location(@510, @"B", nil) ] }
+                                 headers:nil];
+  XCTAssertEqual(himself.status, 403, @"%@", himself.text);
+
+  // A deep update of a warehouse that is there, where ben is no manager
+  // (garage's keeper): its new location is refused as one alone is.
+  OISServiceResponse *deepUpdate = [self as:@"ben@example.org" claims:@{} send:@"PATCH" path:@"Warehouses(1)"
+                                       body:@{ @"Locations": @[ location(@600, @"N", nil) ] } headers:nil];
+  XCTAssertEqual(deepUpdate.status, 403, @"%@", deepUpdate.text);
+  XCTAssertTrue([deepUpdate.json[@"error"][@"message"] containsString:@"insert"], @"%@", deepUpdate.text);
+
+  NSArray *names = [self namesAs:@"ann@example.org" path:@"Locations"];
+  NSUInteger made = [names filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF == 'L'"]].count;
+  XCTAssertEqual(made, 3u, @"ann's three, none of ben's: %@", names);
+  XCTAssertFalse([names containsObject:@"Fine"] || [names containsObject:@"Bad"] || [names containsObject:@"N"], @"%@", names);
+  XCTAssertTrue([names containsObject:@"B"], @"%@", names);
 }
 
 // A row whose insert reaches its object through a to-one a later request
@@ -9913,7 +9957,7 @@ static NSExpressionDescription *OISAggregateOf(NSString *function, NSString *key
     "  Entities = {\n"
     "    Catalog = { insert = ( { where = \"$user.@count > 0\"; } ); };\n"
     "    Warehouse = {\n"
-    "      manager = ( { direct = YES; } );\n"
+    "      manager = ( { direct = YES; }, { where = \"name BEGINSWITH 'Eve'\"; } );\n"
     "      read = ( { where = \"name != nil\"; } );\n"
     "      insert = ( { where = \"$user.@count > 0\"; } );\n"
     "    };\n"

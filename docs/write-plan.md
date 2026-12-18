@@ -170,6 +170,8 @@ are checked in the check pass, once known, before anything is written.
 
 As in databases: each request of a change set is planned and run on its
 own, within the change set's context, which is its transaction; its
-Commit validates, and the change set's save is the save. A `$1` in a later
+Commit validates, and the change set's save is the save. The relations
+are checked as the change set ends, on every row its requests made or
+changed (`docs/permissions.md`). A `$1` in a later
 request's URL or bind is the path of what the earlier one created, which
 the later one's Lookup reads.
