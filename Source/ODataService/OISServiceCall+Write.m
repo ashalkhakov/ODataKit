@@ -364,6 +364,7 @@ static BOOL OISIsWrite(OISPlanNode *node)
     if (!entity) return nil;
     OISPlanNode *insert = [self plannedInsertOfBody:body entity:entity error:error];
     if (!insert) return nil;
+    insert.nestedIn = relationship.inverseRelationship.name;
     [nodes addObject:insert];
   }
   return relationship.isToMany ? [OISPlanMembers membersOf:nodes removing:@[] adding:NO] : nodes.firstObject;
@@ -1408,9 +1409,18 @@ static BOOL OISConditionAllows(NSString *condition, NSString *current)
 
 - (BOOL)holds:(NSString *)relation on:(id)row entity:(NSEntityDescription *)entity existing:(NSManagedObject *)existing
 {
+  return [self holds:relation on:row entity:entity existing:existing heldThrough:nil];
+}
+
+- (BOOL)holds:(NSString *)relation
+           on:(id)row
+       entity:(NSEntityDescription *)entity
+     existing:(NSManagedObject *)existing
+  heldThrough:(NSSet<NSString *> *)throughNew
+{
   OISAuthorization *authorization = self.service.authorization;
   HSPrincipal *principal = self.request.principal;
-  NSPredicate *holding = [authorization predicateForRelation:relation entity:entity principal:principal];
+  NSPredicate *holding = [authorization predicateForRelation:relation entity:entity principal:principal heldThrough:throughNew];
   if (!holding || [holding evaluateWithObject:row]) return YES;
   NSString *set = [self.service entitySetForEntity:OISRootEntity(entity)];
   if (existing) {
@@ -1451,29 +1461,35 @@ static BOOL OISConditionAllows(NSString *condition, NSString *current)
     case OISPlanInsert: {
       if (![self permitsTo:OISAccessInsert entity:node.entity]) return NO;
       // The relation insert, on the row to be: as its values reach (a bound
-      // warehouse); through a row made in this request too, its own insert
-      // decides, and through one an earlier request of the change set made
-      // (bound by its key), not saved yet.
-      BOOL throughNew = NO, unbound = NO;
+      // warehouse). What it reaches through a row made in this request (the
+      // row a deep insert nests it in, too, which its values do not name),
+      // or through one an earlier request of the change set made (bound by
+      // its key, not saved yet), that row's own insert decides: those terms
+      // are held, and the rest of the relation decides on the row.
+      NSMutableSet<NSString *> *throughNew = [NSMutableSet set];
+      BOOL unbound = NO;
       NSSet *made = OISMadeIn(self.request.context, NO);
       for (NSString *name in [self.service.authorization relationshipsOfRelation:@"insert" entity:node.entity]) {
+        if ([name isEqualToString:node.nestedIn]) {
+          [throughNew addObject:name];
+          continue;
+        }
         id value = node.values[name];
         if (!value || value == [NSNull null]) unbound = YES;
         if (![value isKindOfClass:[OISPlanNode class]]) continue;
-        if (OISIsWrite(value)) throughNew = YES;
+        if (OISIsWrite(value)) [throughNew addObject:name];
         NSManagedObject *bound = made.count ? [self resultOf:value] : nil;
-        if ([bound isKindOfClass:[NSManagedObject class]] && bound.isInserted && [made containsObject:bound.objectID]) throughNew = YES;
+        if ([bound isKindOfClass:[NSManagedObject class]] && bound.isInserted && [made containsObject:bound.objectID]) [throughNew addObject:name];
       }
       OISRowToBe *row = [[OISRowToBe alloc] initWithValues:[self rowsIn:node.values object:nil] object:nil];
-      if (!throughNew) {
-        /* In a change set, a to-one the relation reaches through not bound
-           yet: decided as the change set ends (OISDeferredInsertChecks),
-           when a later request may have bound it. */
-        NSPredicate *holding = unbound && OISIsChangeSetContext(self.request.context)
-            ? [self.service.authorization predicateForRelation:@"insert" entity:node.entity principal:self.request.principal] : nil;
-        if (holding && ![holding evaluateWithObject:row]) self.planMemo[OISWriteKey(@"d", node)] = @YES;
-        else if (![self holds:@"insert" on:row entity:node.entity existing:nil]) return NO;
-      }
+      /* In a change set, a to-one the relation reaches through not bound
+         yet: decided as the change set ends (OISDeferredInsertChecks), when
+         a later request may have bound it. */
+      NSPredicate *holding = unbound && OISIsChangeSetContext(self.request.context)
+          ? [self.service.authorization predicateForRelation:@"insert" entity:node.entity principal:self.request.principal heldThrough:throughNew]
+          : nil;
+      if (holding && ![holding evaluateWithObject:row]) self.planMemo[OISWriteKey(@"d", node)] = @YES;
+      else if (![self holds:@"insert" on:row entity:node.entity existing:nil heldThrough:throughNew]) return NO;
       NSMutableDictionary *keys = [NSMutableDictionary dictionary];
       for (NSString *name in node.sequences) keys[name] = [self nextKeyOf:node.sequences[name]];
       self.planMemo[OISWriteKey(@"k", node)] = keys;

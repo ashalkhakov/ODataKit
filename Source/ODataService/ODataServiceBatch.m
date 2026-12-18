@@ -391,9 +391,9 @@ static void OISAppendText(NSMutableData *data, NSString *text)
 
 // The inserts the change set's requests left to its end
 // (OISDeferredInsertChecks): each on its row as it is now, its links
-// bound. One that reaches its object through a row the change set made is
-// that row's to decide, as in one request; else the relation must hold.
-// nil, or the first that does not, said.
+// bound. What one reaches through a row the change set made is that row's
+// to decide, as in one request: those terms held, the rest of the relation
+// must hold. nil, or the first that does not, said.
 - (NSString *)refusedDeferredInsertIn:(NSManagedObjectContext *)context
 {
   OISAuthorization *authorization = _service.authorization;
@@ -401,15 +401,16 @@ static void OISAppendText(NSMutableData *data, NSString *text)
   for (NSManagedObjectID *objectID in OISDeferredInsertChecks(context)) {
     NSManagedObject *row = [context existingObjectWithID:objectID error:NULL];
     if (!row || row.isDeleted) continue;
-    BOOL throughNew = NO;
+    NSMutableSet<NSString *> *throughNew = [NSMutableSet set];
     for (NSString *name in [authorization relationshipsOfRelation:@"insert" entity:row.entity]) {
       NSRelationshipDescription *relationship = row.entity.relationshipsByName[name];
       if (!relationship || [relationship isToMany]) continue;
       NSManagedObject *through = [row valueForKey:name];
-      if (through && [made containsObject:through.objectID] && ![OISDeferredInsertChecks(context) containsObject:through.objectID]) throughNew = YES;
+      if (through && [made containsObject:through.objectID] && ![OISDeferredInsertChecks(context) containsObject:through.objectID]) {
+        [throughNew addObject:name];
+      }
     }
-    if (throughNew) continue;
-    NSPredicate *holding = [authorization predicateForRelation:@"insert" entity:row.entity principal:_principal];
+    NSPredicate *holding = [authorization predicateForRelation:@"insert" entity:row.entity principal:_principal heldThrough:throughNew];
     if (holding && ![holding evaluateWithObject:row]) {
       return [NSString stringWithFormat:@"That needs the relation insert on a new entity of %@", [_service entitySetForEntity:row.entity] ?: row.entity.name];
     }

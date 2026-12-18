@@ -227,11 +227,16 @@ What this gives:
   caller cannot see are not there: `404`.
 - **Inserts:** checked in the write check pass, before anything is written.
   The caller must hold `insert` on the row as its values make it, e.g.
-  `manager from warehouse` through the warehouse it is bound to. A row
-  that reaches its object through a new row leaves the decision to that
-  row's own `insert`, which was checked when it was made. A new row is
-  one made in the same request (a deep insert), or by an earlier request
-  of the same atomic change set and bound by its key: a client that
+  `manager from warehouse` through the warehouse it is bound to. What a
+  row reaches through a new row is decided by that row's own `insert`,
+  which was checked when it was made. Those `from` terms count as held,
+  and the rest of the relation still decides on the row: under
+  `all = ( { relation = manager; from = warehouse; }, { where = "name != 'Bad'"; } )`,
+  a location in a new warehouse still needs a name that passes. A new row
+  is one made in the same request: one bound in it, or the row a deep
+  insert nests it in (an order posted with its lines). It is also one made
+  by an earlier request of the same atomic change set and bound by its
+  key: a client that
   sends each row as its own request (ODataSync does) is answered as one
   that nests them. A row the server's own code made (a handler, a save
   hook) does not count, since no `insert` checked it; neither does one
@@ -240,8 +245,9 @@ What this gives:
   not bound yet (a later request binds it: ODataSync sends a cycle's
   other row first, a contact's address before the contact, and links
   them after) is decided as the change set ends, on the row as it is
-  then: through a row the change set made, by that row's insert; else the
-  relation must hold, or the whole change set is refused (403). This rule
+  then: what goes through a row the change set made, by that row's insert,
+  and the rest of the relation on the row, or the whole change set is
+  refused (403). This rule
   is ODataKit's: Zanzibar checks writes, not creation.
 - **Updates:** the caller must hold `update` on the row as it is, *and* as
   it will be. Moving a location to another warehouse needs `update` there

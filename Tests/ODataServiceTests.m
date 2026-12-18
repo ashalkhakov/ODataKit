@@ -9899,6 +9899,112 @@ static NSExpressionDescription *OISAggregateOf(NSString *function, NSString *key
   XCTAssertEqualObjects([self namesAs:@"eve@example.org" path:@"Locations"], (@[ @"A1", @"B1", @"E1" ]));
 }
 
+// A deep insert's nested rows reach the row they are nested in through
+// its inverse, which their values do not name: that row, new in the same
+// request, decides for them, as one bound in it does (an order placed with
+// its lines, each line its customer's through the order). Where it may not
+// be made, neither are they.
+- (void)testADeepInsertsNewRowDecidesForItsNestedRows
+{
+  [self serveWarehouses];
+  _service.permissions = [self permissions:@"{ Version = 1;\n"
+    "  Tuples = { WarehouseStaff = { object = warehouse; relation = role; user = \"user.email\"; }; };\n"
+    "  Entities = {\n"
+    "    Catalog = { read = ( { where = \"$user.@count > 0\"; } ); };\n"
+    "    Warehouse = {\n"
+    "      manager = ( { direct = YES; } );\n"
+    "      read = ( { where = \"$user.@count > 0\"; } );\n"
+    "      insert = ( { where = \"name != 'Refused'\"; } );\n"
+    "    };\n"
+    "    Location = {\n"
+    "      read = ( { relation = read; from = warehouse; } );\n"
+    "      insert = ( { relation = manager; from = warehouse; } );\n"
+    "    };\n"
+    "  };\n"
+    "}"];
+  XCTAssertEqualObjects(_service.metadataProblems, @[]);
+
+  OISServiceResponse *made = [self as:@"eve@example.org" claims:@{} send:@"POST" path:@"Warehouses"
+                                 body:@{ @"Id": @16, @"Name": @"Eve's deep", @"Catalog@odata.bind": @"Catalogs(1)",
+                                         @"Locations": @[ @{ @"Id": @60, @"Name": @"N1" }, @{ @"Id": @61, @"Name": @"N2" } ] }
+                              headers:nil];
+  XCTAssertEqual(made.status, 201, @"%@", made.text);
+  OISServiceResponse *refused = [self as:@"eve@example.org" claims:@{} send:@"POST" path:@"Warehouses"
+                                    body:@{ @"Id": @17, @"Name": @"Refused", @"Catalog@odata.bind": @"Catalogs(1)",
+                                            @"Locations": @[ @{ @"Id": @62, @"Name": @"N3" } ] }
+                                 headers:nil];
+  XCTAssertEqual(refused.status, 403, @"%@", refused.text);
+  // Alone, under a warehouse that is there: its manager's to make.
+  OISServiceResponse *alone = [self as:@"eve@example.org" claims:@{} send:@"POST" path:@"Locations"
+                                  body:@{ @"Id": @63, @"Name": @"N4", @"Warehouse@odata.bind": @"Warehouses(1)" } headers:nil];
+  XCTAssertEqual(alone.status, 403, @"%@", alone.text);
+  // Nested in a deep update of a warehouse that is there: not through a
+  // new row, decided on its own, as alone.
+  OISServiceResponse *deepUpdate = [self as:@"eve@example.org" claims:@{} send:@"PATCH" path:@"Warehouses(1)"
+                                       body:@{ @"Locations": @[ @{ @"Id": @64, @"Name": @"N5" } ] } headers:nil];
+  XCTAssertEqual(deepUpdate.status, 403, @"%@", deepUpdate.text);
+  XCTAssertTrue([deepUpdate.json[@"error"][@"message"] containsString:@"insert"], @"%@", deepUpdate.text);
+  NSArray *names = [self namesAs:@"eve@example.org" path:@"Locations"];
+  XCTAssertTrue([names containsObject:@"N1"] && [names containsObject:@"N2"] && ![names containsObject:@"N3"] && ![names containsObject:@"N4"]
+                && ![names containsObject:@"N5"] && [names containsObject:@"A1"], @"%@", names);
+}
+
+// A new row decides only what is reached through it: a nested row's insert
+// that also needs something of its own (an all of the warehouse's manager
+// and a where on its own name) still needs that, in a deep insert and in a
+// change set alike.
+- (void)testANewRowDecidesOnlyWhatGoesThroughIt
+{
+  [self serveWarehouses];
+  _service.permissions = [self permissions:@"{ Version = 1;\n"
+    "  Tuples = { WarehouseStaff = { object = warehouse; relation = role; user = \"user.email\"; }; };\n"
+    "  Entities = {\n"
+    "    Catalog = { read = ( { where = \"$user.@count > 0\"; } ); };\n"
+    "    Warehouse = {\n"
+    "      manager = ( { direct = YES; } );\n"
+    "      read = ( { where = \"$user.@count > 0\"; } );\n"
+    "      insert = ( { where = \"$user.@count > 0\"; } );\n"
+    "    };\n"
+    "    Location = {\n"
+    "      read = ( { relation = read; from = warehouse; } );\n"
+    "      insert = ( { all = ( { relation = manager; from = warehouse; }, { where = \"name != 'Bad'\"; } ); } );\n"
+    "    };\n"
+    "  };\n"
+    "}"];
+  XCTAssertEqualObjects(_service.metadataProblems, @[]);
+  OISServiceResponse *(^deep)(NSNumber *, NSArray *) = ^OISServiceResponse *(NSNumber *key, NSArray *locations) {
+    return [self as:@"eve@example.org" claims:@{} send:@"POST" path:@"Warehouses"
+               body:@{ @"Id": key, @"Name": @"Eve's", @"Catalog@odata.bind": @"Catalogs(1)", @"Locations": locations } headers:nil];
+  };
+  OISServiceResponse *good = deep(@20, @[ @{ @"Id": @70, @"Name": @"G1" } ]);
+  XCTAssertEqual(good.status, 201, @"%@", good.text);
+  OISServiceResponse *bad = deep(@21, @[ @{ @"Id": @71, @"Name": @"G2" }, @{ @"Id": @72, @"Name": @"Bad" } ]);
+  XCTAssertEqual(bad.status, 403, @"its own where still decides: %@", bad.text);
+
+  NSArray *(^statuses)(NSArray *) = ^NSArray *(NSArray *requests) {
+    OISServiceResponse *r = [self as:@"eve@example.org" claims:@{} send:@"POST" path:@"$batch" body:@{ @"requests": requests }
+                             headers:@{ @"Prefer": @"odata.continue-on-error" }];
+    XCTAssertEqual(r.status, 200, @"%@", r.text);
+    return [r.json[@"responses"] valueForKey:@"status"];
+  };
+  NSArray *(^changeSet)(NSNumber *, NSNumber *, NSString *) = ^NSArray *(NSNumber *warehouse, NSNumber *location, NSString *name) {
+    NSString *bind = [NSString stringWithFormat:@"Warehouses(%@)", warehouse];
+    return statuses(@[
+      @{ @"id": @"w", @"atomicityGroup": @"g", @"method": @"post", @"url": @"Warehouses",
+         @"body": @{ @"Id": warehouse, @"Name": @"Eve's", @"Catalog@odata.bind": @"Catalogs(1)" } },
+      @{ @"id": @"l", @"atomicityGroup": @"g", @"method": @"post", @"url": @"Locations",
+         @"body": @{ @"Id": location, @"Name": name, @"Warehouse@odata.bind": bind } },
+    ]);
+  };
+  XCTAssertEqualObjects(changeSet(@22, @73, @"G3"), (@[ @201, @201 ]));
+  NSArray *refused = changeSet(@23, @74, @"Bad");
+  XCTAssertEqualObjects(refused.lastObject, @403, @"%@", refused);
+
+  NSArray *names = [self namesAs:@"eve@example.org" path:@"Locations"];
+  XCTAssertTrue([names containsObject:@"G1"] && [names containsObject:@"G3"] && ![names containsObject:@"G2"] && ![names containsObject:@"Bad"],
+                @"%@", names);
+}
+
 // A row whose insert reaches its object through a to-one a later request
 // of the same change set binds (ODataSync sends a cycle's other row
 // first, linked after): decided as the change set ends, on the row as it

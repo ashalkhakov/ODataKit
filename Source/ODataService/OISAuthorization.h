@@ -54,6 +54,14 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSPredicate *)predicateForRelation:(NSString *)relation
                                         entity:(NSEntityDescription *)entity
                                      principal:(nullable HSPrincipal *)principal;
+// The same, its from terms through these relationships of the row itself
+// held: the rows they reach are made in the same request, and their own
+// insert decides for what goes through them. The rest of the relation
+// (its where terms, an all's other terms) still decides on the row.
+- (nullable NSPredicate *)predicateForRelation:(NSString *)relation
+                                        entity:(NSEntityDescription *)entity
+                                     principal:(nullable HSPrincipal *)principal
+                                   heldThrough:(nullable NSSet<NSString *> *)relationships;
 // The relationships the relation goes through (its from terms, its
 // computed relations' too): a new row's, made in the same request, decides
 // there.

@@ -108,6 +108,10 @@ typedef NS_ENUM(NSInteger, OISPlanOperator) {
 @property (nonatomic, copy) NSDictionary<NSString *, id> *values;
 // Writes done before this one (the nested ones a delta deletes).
 @property (nonatomic, copy) NSArray<OISPlanNode *> *inputs;
+// A row nested in a deep insert: the relationship back to the row it is
+// nested in, which this request makes too (the inverse of the navigation
+// property it came under).
+@property (nonatomic, copy, nullable) NSString *nestedIn;
 // What an Update, Delete, Link or Unlink changes: Objects, a Lookup, a
 // Store scan (a collection's members), an Insert.
 @property (nonatomic, strong, nullable) OISPlanNode *target;

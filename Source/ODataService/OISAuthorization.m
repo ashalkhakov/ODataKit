@@ -694,10 +694,18 @@ static BOOL OISClaimHolds(HSPrincipal *principal, NSString *claim, id value)
 
 - (NSPredicate *)predicateForRelation:(NSString *)relation entity:(NSEntityDescription *)entity principal:(HSPrincipal *)principal
 {
+  return [self predicateForRelation:relation entity:entity principal:principal heldThrough:nil];
+}
+
+- (NSPredicate *)predicateForRelation:(NSString *)relation
+                               entity:(NSEntityDescription *)entity
+                            principal:(HSPrincipal *)principal
+                          heldThrough:(NSSet<NSString *> *)held
+{
   if (![self entity:entity defines:relation]) return nil;
   NSMutableArray *arguments = [NSMutableArray array];
   NSString *format = [self formatForRelation:relation entity:entity prefix:@"" principal:principal identities:[self identitiesOfPrincipal:principal]
-                                   arguments:arguments depth:0 seen:[NSMutableSet set]];
+                                   arguments:arguments depth:0 seen:[NSMutableSet set] held:held ?: [NSSet set]];
   @try {
     return [NSPredicate predicateWithFormat:format argumentArray:arguments];
   } @catch (NSException *exception) {
@@ -714,6 +722,7 @@ static BOOL OISClaimHolds(HSPrincipal *principal, NSString *claim, id value)
                       arguments:(NSMutableArray *)arguments
                           depth:(NSUInteger)depth
                            seen:(NSMutableSet *)seen
+                           held:(NSSet<NSString *> *)held
 {
   NSString *visit = [NSString stringWithFormat:@"%@ %@ %@", entity.name, relation, prefix];
   if (depth > OISRelationDepth || [seen containsObject:visit]) return @"FALSEPREDICATE";
@@ -723,7 +732,7 @@ static BOOL OISClaimHolds(HSPrincipal *principal, NSString *claim, id value)
   for (OISRelationTerm *term in [self termsOf:relation entity:entity] ?: @[]) {
     NSUInteger before = arguments.count;
     [alternatives addObject:OISSettled([self formatForTerm:term relation:relation entity:entity prefix:prefix principal:principal
-                                                identities:identities arguments:arguments depth:depth seen:seen], arguments, before)];
+                                                identities:identities arguments:arguments depth:depth seen:seen held:held], arguments, before)];
   }
   [seen removeObject:visit];
   return OISSettled(OISJoined(alternatives, @"OR"), arguments, mark);
@@ -739,6 +748,7 @@ static BOOL OISClaimHolds(HSPrincipal *principal, NSString *claim, id value)
                   arguments:(NSMutableArray *)arguments
                       depth:(NSUInteger)depth
                        seen:(NSMutableSet *)seen
+                           held:(NSSet<NSString *> *)held
 {
   NSString *dot = prefix.length ? [prefix stringByAppendingString:@"."] : @"";
   switch (term.kind) {
@@ -765,21 +775,24 @@ static BOOL OISClaimHolds(HSPrincipal *principal, NSString *claim, id value)
         return [self principal:principal holdsOnService:term.relation seen:[NSMutableSet set]] ? @"TRUEPREDICATE" : @"FALSEPREDICATE";
       }
       return [self formatForRelation:term.relation entity:entity prefix:prefix principal:principal identities:identities
-                           arguments:arguments depth:depth seen:seen];
+                           arguments:arguments depth:depth seen:seen held:held];
     case OISTermFrom: {
+      // Through a row the request makes, the row's own (not one it reaches
+      // further on): that row's insert decides, and it is held here.
+      if (!prefix.length && [held containsObject:term.through]) return @"TRUEPREDICATE";
       NSRelationshipDescription *through = entity.relationshipsByName[term.through];
       NSEntityDescription *destination = through.destinationEntity;
       NSString *path = [dot stringByAppendingString:term.through];
       if (!through.isToMany) {
         return [self formatForRelation:term.relation entity:destination prefix:path principal:principal identities:identities
-                             arguments:arguments depth:depth + 1 seen:seen];
+                             arguments:arguments depth:depth + 1 seen:seen held:held];
       }
       // Through a to-many: any of its members (Zanzibar's tuple to
       // userset reads every tuple of the set), a subquery whose variable
       // the members' relation is under.
       NSString *v = [NSString stringWithFormat:@"$v%lu", (unsigned long)depth + 1];
       NSString *member = [self formatForRelation:term.relation entity:destination prefix:v principal:principal identities:identities
-                                       arguments:arguments depth:depth + 1 seen:seen];
+                                       arguments:arguments depth:depth + 1 seen:seen held:held];
       // No member can: none, and no subquery; any can: any member at all.
       if ([member isEqualToString:@"FALSEPREDICATE"]) return member;
       if ([member isEqualToString:@"TRUEPREDICATE"]) return [NSString stringWithFormat:@"%@.@count > 0", path];
@@ -796,7 +809,7 @@ static BOOL OISClaimHolds(HSPrincipal *principal, NSString *claim, id value)
       for (OISRelationTerm *part in term.terms) {
         NSUInteger before = arguments.count;
         [each addObject:OISSettled([self formatForTerm:part relation:relation entity:entity prefix:prefix principal:principal
-                                            identities:identities arguments:arguments depth:depth seen:seen], arguments, before)];
+                                            identities:identities arguments:arguments depth:depth seen:seen held:held], arguments, before)];
       }
       return OISSettled(OISJoined(each, @"AND"), arguments, mark);
     }

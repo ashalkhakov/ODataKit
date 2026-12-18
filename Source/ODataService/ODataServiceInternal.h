@@ -267,6 +267,13 @@ typedef NS_ENUM(NSInteger, OISTargetKind) {
 // row to be: an OISRowToBe), or the entity defines none. Refused: 404 for
 // a row the caller cannot see (existing, not read), else 403; answered.
 - (BOOL)holds:(NSString *)relation on:(id)row entity:(NSEntityDescription *)entity existing:(nullable NSManagedObject *)existing;
+// The same, the relation's terms through these relationships of the row
+// held (rows made in the same request, whose own insert decides).
+- (BOOL)holds:(NSString *)relation
+           on:(id)row
+       entity:(NSEntityDescription *)entity
+     existing:(nullable NSManagedObject *)existing
+  heldThrough:(nullable NSSet<NSString *> *)throughNew;
 - (nullable NSData *)dataForResponseJSON:(id)json;
 // Who is asking is known: the authenticator has answered, or a batch
 // the request is part of has been authenticated.
