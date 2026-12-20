@@ -26,6 +26,7 @@ ODataTests_OBJC_FILES = \
 	../ODWExtension.m \
 	../ODWNavigatorViewController.m \
 	../ODWServiceSheet.m \
+	../ODWNewRequestSheet.m \
 	../ODWServices.m \
 	../ODWTemplates.m \
 	$(addprefix $(WORKBENCH)/,$(WORKBENCH_KIT_OBJC_FILES))
@@ -34,6 +35,8 @@ ODataTests_RESOURCE_FILES = \
 	../ODWBuilder.xib \
 	../ODWNavigator.xib \
 	../ODWServiceSheet.xib \
+	../ODWNewRequestSheet.xib \
+	../Resources/LanguageInfo.plist \
 	$(addprefix $(WORKBENCH)/,$(WORKBENCH_KIT_RESOURCE_FILES))
 
 ODataTests_INCLUDE_DIRS = -I.. -I$(WORKBENCH) \

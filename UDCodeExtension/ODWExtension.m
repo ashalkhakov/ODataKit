@@ -6,10 +6,16 @@
 #import "ODWNavigatorViewController.h"
 #import "ODWBottomViewController.h"
 #import "ODWBuilderViewController.h"
+#import "ODWNewRequestSheet.h"
+#import <UDCodeKit/UDCommands.h>
 #import <UDCodeKit/UDCodeDocument.h>
 #import <UDCodeKit/UDLanguageMode.h>
 
+NSString *const ODWNewRequestCommand = @"odata.newRequest";
+
 @implementation ODWExtension {
+  // The New Request options on show.
+  ODWNewRequestSheet *_newRequestSheet;
   // Each window's services, and their navigators.
   NSMapTable<id, ODWServices *> *_windows;
   NSMapTable<ODWServices *, ODWNavigatorViewController *> *_navigators;
@@ -22,6 +28,36 @@
   (void)bundle;
   _windows = [NSMapTable weakToStrongObjectsMapTable];
   _navigators = [NSMapTable weakToStrongObjectsMapTable];
+  __weak ODWExtension *weak = self;
+  [[UDCommandRegistry sharedRegistry] registerCommand:ODWNewRequestCommand
+                                              handler:^id(id<UDWorkbench> workbench, NSArray *arguments) {
+    (void)arguments;
+    if (workbench) [weak newRequestInWorkbench:workbench];
+    return nil;
+  }];
+}
+
+- (ODWService *)currentServiceOf:(id<UDWorkbench>)workbench
+{
+  ODWServices *services = [self servicesOf:workbench];
+  ODWNavigatorViewController *navigator = [_navigators objectForKey:services];
+  ODWService *service = navigator.isViewLoaded ? [navigator serviceAtRow:navigator.outlineView.selectedRow] : nil;
+  UDCodeDocument *open = workbench.selectedDocument;
+  if (!service && open) service = [services serviceOfDocument:open];
+  return service;
+}
+
+- (void)newRequestInWorkbench:(id<UDWorkbench>)workbench
+{
+  ODWServices *services = [self servicesOf:workbench];
+  ODWNewRequestSheet *sheet = [[ODWNewRequestSheet alloc] initWithServices:services service:[self currentServiceOf:workbench]];
+  __weak ODWExtension *weak = self;
+  _newRequestSheet = sheet;
+  [sheet beginSheetForWindow:workbench.window done:^(ODWService *service, NSDictionary *file, NSString *name) {
+    if (service && file) [services openBuilderOfFile:file named:name service:service execute:NO];
+    ODWExtension *me = weak;
+    if (me) me->_newRequestSheet = nil;
+  }];
 }
 
 - (void)extensionWillUnload:(NSBundle *)bundle

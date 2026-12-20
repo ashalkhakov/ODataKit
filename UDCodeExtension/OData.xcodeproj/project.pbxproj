@@ -12,6 +12,7 @@
 		19DCBE9A2F0F075791EB9C80 /* ODWExtension.m in Sources */ = {isa = PBXBuildFile; fileRef = 0A5E569A7C378B5BC36130B2 /* ODWExtension.m */; };
 		B8E10D3438ACD092C0A8C411 /* ODWNavigatorViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = C642DC62602D22FB4F10624C /* ODWNavigatorViewController.m */; };
 		7BCC16579FF19C80D5C7B29B /* ODWServiceSheet.m in Sources */ = {isa = PBXBuildFile; fileRef = 36E4CEF6174B911674DB23E6 /* ODWServiceSheet.m */; };
+		6B866B41F17BBA6DF1E459DD /* ODWNewRequestSheet.m in Sources */ = {isa = PBXBuildFile; fileRef = 35CAD00AFCCE8EFC17DC8E60 /* ODWNewRequestSheet.m */; };
 		12B05E87CD77EF101D6B043A /* ODWServices.m in Sources */ = {isa = PBXBuildFile; fileRef = 68E6AC49B88D5B4240311D5B /* ODWServices.m */; };
 		BD59A44D458FE085EC75E1CB /* ODWTemplates.m in Sources */ = {isa = PBXBuildFile; fileRef = 476ABA99500F97768D5FFC5B /* ODWTemplates.m */; };
 		3F8B80C7C7D6D2007F3854E8 /* WBConnection.m in Sources */ = {isa = PBXBuildFile; fileRef = FF35649B8AEFACDD7D8E2E34 /* WBConnection.m */; };
@@ -26,10 +27,12 @@
 		F63D2CF64E915E134B014E85 /* WorkbenchSupport.m in Sources */ = {isa = PBXBuildFile; fileRef = 85DD4195DD92AB9744CF6E29 /* WorkbenchSupport.m */; };
 		D60A3739DFC4DC54D27F1D6D /* Catalog.xcdatamodeld in Sources */ = {isa = PBXBuildFile; fileRef = 148A6850BA389C4BCEED8689 /* Catalog.xcdatamodeld */; };
 		290D80CA10BC047ECA1BF66D /* LanguageInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = D0DD085E327114F988626E90 /* LanguageInfo.plist */; };
+		B6A1C0DE0000000000000002 /* LanguageInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = D0DD085E327114F988626E90 /* LanguageInfo.plist */; };
 		0899D60818D13F40D3FBF4F8 /* ODWBottom.xib in Resources */ = {isa = PBXBuildFile; fileRef = 2E6410E8C314F77333184B96 /* ODWBottom.xib */; };
 		B6D064ADB6987045E29A680F /* ODWBuilder.xib in Resources */ = {isa = PBXBuildFile; fileRef = 8F800D7BDA3F211409573FBE /* ODWBuilder.xib */; };
 		D7D64F4691E0C51FE000CDCF /* ODWNavigator.xib in Resources */ = {isa = PBXBuildFile; fileRef = 3EA5BC30E0E09B389E48917C /* ODWNavigator.xib */; };
 		A75F89F81DF7DFFD28A4A880 /* ODWServiceSheet.xib in Resources */ = {isa = PBXBuildFile; fileRef = DE6154EE9C5ED8D9D758C604 /* ODWServiceSheet.xib */; };
+		A7ED27B120A14B39BB95DE63 /* ODWNewRequestSheet.xib in Resources */ = {isa = PBXBuildFile; fileRef = 801A23FFCCBE5573D581C2A9 /* ODWNewRequestSheet.xib */; };
 		35755F5864409B3E3A9D03B6 /* WBQueryPanel.xib in Resources */ = {isa = PBXBuildFile; fileRef = 4C263ED672D85C67896EBB03 /* WBQueryPanel.xib */; };
 		28943156BC8F72E899B42C2E /* WBQueryPanelStacked.xib in Resources */ = {isa = PBXBuildFile; fileRef = 7F0B7FD410D44F306B62680D /* WBQueryPanelStacked.xib */; };
 		4D3F56A02FCC6060EF6E3138 /* WBSignInPanel.xib in Resources */ = {isa = PBXBuildFile; fileRef = 7BDA79738FBA33D081D937C9 /* WBSignInPanel.xib */; };
@@ -58,6 +61,7 @@
 		A37CAA97D7665BA18498F629 /* ODWExtension.m in Sources */ = {isa = PBXBuildFile; fileRef = 0A5E569A7C378B5BC36130B2 /* ODWExtension.m */; };
 		AAA6999EDF9E39468186B08A /* ODWNavigatorViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = C642DC62602D22FB4F10624C /* ODWNavigatorViewController.m */; };
 		519297B1C1D8C9C986A00132 /* ODWServiceSheet.m in Sources */ = {isa = PBXBuildFile; fileRef = 36E4CEF6174B911674DB23E6 /* ODWServiceSheet.m */; };
+		CCD5E66BFC4CDF2F3D22C6C4 /* ODWNewRequestSheet.m in Sources */ = {isa = PBXBuildFile; fileRef = 35CAD00AFCCE8EFC17DC8E60 /* ODWNewRequestSheet.m */; };
 		3913DE99B91CCA79A55BD150 /* ODWServices.m in Sources */ = {isa = PBXBuildFile; fileRef = 68E6AC49B88D5B4240311D5B /* ODWServices.m */; };
 		6A868ED9092D01F0E6411BE1 /* ODWTemplates.m in Sources */ = {isa = PBXBuildFile; fileRef = 476ABA99500F97768D5FFC5B /* ODWTemplates.m */; };
 		19A19DD398F48EC11D6785B1 /* WBConnection.m in Sources */ = {isa = PBXBuildFile; fileRef = FF35649B8AEFACDD7D8E2E34 /* WBConnection.m */; };
@@ -75,6 +79,7 @@
 		D6733226755842F01B229FBF /* ODWBuilder.xib in Resources */ = {isa = PBXBuildFile; fileRef = 8F800D7BDA3F211409573FBE /* ODWBuilder.xib */; };
 		04DE85F4E80035BBCC173B97 /* ODWNavigator.xib in Resources */ = {isa = PBXBuildFile; fileRef = 3EA5BC30E0E09B389E48917C /* ODWNavigator.xib */; };
 		BA508A9FFEAE99122EC07B7A /* ODWServiceSheet.xib in Resources */ = {isa = PBXBuildFile; fileRef = DE6154EE9C5ED8D9D758C604 /* ODWServiceSheet.xib */; };
+		6A5B237E8DA9DB8B4D1E4E8B /* ODWNewRequestSheet.xib in Resources */ = {isa = PBXBuildFile; fileRef = 801A23FFCCBE5573D581C2A9 /* ODWNewRequestSheet.xib */; };
 		2EFB6E498B8A473DC3548EDC /* WBQueryPanel.xib in Resources */ = {isa = PBXBuildFile; fileRef = 4C263ED672D85C67896EBB03 /* WBQueryPanel.xib */; };
 		D51B30366BF4C5AEFE098411 /* WBQueryPanelStacked.xib in Resources */ = {isa = PBXBuildFile; fileRef = 7F0B7FD410D44F306B62680D /* WBQueryPanelStacked.xib */; };
 		6A0474B084DEE88FCFE8F57E /* WBSignInPanel.xib in Resources */ = {isa = PBXBuildFile; fileRef = 7BDA79738FBA33D081D937C9 /* WBSignInPanel.xib */; };
@@ -122,7 +127,9 @@
 		95CA2F39D583E5B795DB45B3 /* ODWNavigatorViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ODWNavigatorViewController.h; sourceTree = "<group>"; };
 		C642DC62602D22FB4F10624C /* ODWNavigatorViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ODWNavigatorViewController.m; sourceTree = "<group>"; };
 		0BF7C5F3E7AAED4DC9604F79 /* ODWServiceSheet.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ODWServiceSheet.h; sourceTree = "<group>"; };
+		EBA27026D74CE6CC07B4901A /* ODWNewRequestSheet.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ODWNewRequestSheet.h; sourceTree = "<group>"; };
 		36E4CEF6174B911674DB23E6 /* ODWServiceSheet.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ODWServiceSheet.m; sourceTree = "<group>"; };
+		35CAD00AFCCE8EFC17DC8E60 /* ODWNewRequestSheet.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ODWNewRequestSheet.m; sourceTree = "<group>"; };
 		961372165BDC746AEA994FA7 /* ODWServices.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ODWServices.h; sourceTree = "<group>"; };
 		68E6AC49B88D5B4240311D5B /* ODWServices.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ODWServices.m; sourceTree = "<group>"; };
 		A484D1659D714D4D6C0FA7DB /* ODWTemplates.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ODWTemplates.h; sourceTree = "<group>"; };
@@ -131,6 +138,7 @@
 		8F800D7BDA3F211409573FBE /* ODWBuilder.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = ODWBuilder.xib; sourceTree = "<group>"; };
 		3EA5BC30E0E09B389E48917C /* ODWNavigator.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = ODWNavigator.xib; sourceTree = "<group>"; };
 		DE6154EE9C5ED8D9D758C604 /* ODWServiceSheet.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = ODWServiceSheet.xib; sourceTree = "<group>"; };
+		801A23FFCCBE5573D581C2A9 /* ODWNewRequestSheet.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = ODWNewRequestSheet.xib; sourceTree = "<group>"; };
 		1058FCA1AC3FB76D429D3EB9 /* package.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = package.json; sourceTree = "<group>"; };
 		3A51AF1B87AC669053FF389A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = "Resources/Info.plist"; sourceTree = "<group>"; };
 		D0DD085E327114F988626E90 /* LanguageInfo.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = LanguageInfo.plist; path = "Resources/LanguageInfo.plist"; sourceTree = "<group>"; };
@@ -244,7 +252,9 @@
 				95CA2F39D583E5B795DB45B3 /* ODWNavigatorViewController.h */,
 				C642DC62602D22FB4F10624C /* ODWNavigatorViewController.m */,
 				0BF7C5F3E7AAED4DC9604F79 /* ODWServiceSheet.h */,
+				EBA27026D74CE6CC07B4901A /* ODWNewRequestSheet.h */,
 				36E4CEF6174B911674DB23E6 /* ODWServiceSheet.m */,
+				35CAD00AFCCE8EFC17DC8E60 /* ODWNewRequestSheet.m */,
 				961372165BDC746AEA994FA7 /* ODWServices.h */,
 				68E6AC49B88D5B4240311D5B /* ODWServices.m */,
 				A484D1659D714D4D6C0FA7DB /* ODWTemplates.h */,
@@ -253,6 +263,7 @@
 				8F800D7BDA3F211409573FBE /* ODWBuilder.xib */,
 				3EA5BC30E0E09B389E48917C /* ODWNavigator.xib */,
 				DE6154EE9C5ED8D9D758C604 /* ODWServiceSheet.xib */,
+				801A23FFCCBE5573D581C2A9 /* ODWNewRequestSheet.xib */,
 				1058FCA1AC3FB76D429D3EB9 /* package.json */,
 				1332768C03EF68BBDF9C201C /* Resources */,
 			);
@@ -422,6 +433,7 @@
 				B6D064ADB6987045E29A680F /* ODWBuilder.xib in Resources */,
 				D7D64F4691E0C51FE000CDCF /* ODWNavigator.xib in Resources */,
 				A75F89F81DF7DFFD28A4A880 /* ODWServiceSheet.xib in Resources */,
+				A7ED27B120A14B39BB95DE63 /* ODWNewRequestSheet.xib in Resources */,
 				35755F5864409B3E3A9D03B6 /* WBQueryPanel.xib in Resources */,
 				28943156BC8F72E899B42C2E /* WBQueryPanelStacked.xib in Resources */,
 				4D3F56A02FCC6060EF6E3138 /* WBSignInPanel.xib in Resources */,
@@ -438,6 +450,8 @@
 				D6733226755842F01B229FBF /* ODWBuilder.xib in Resources */,
 				04DE85F4E80035BBCC173B97 /* ODWNavigator.xib in Resources */,
 				BA508A9FFEAE99122EC07B7A /* ODWServiceSheet.xib in Resources */,
+				B6A1C0DE0000000000000002 /* LanguageInfo.plist in Resources */,
+				6A5B237E8DA9DB8B4D1E4E8B /* ODWNewRequestSheet.xib in Resources */,
 				2EFB6E498B8A473DC3548EDC /* WBQueryPanel.xib in Resources */,
 				D51B30366BF4C5AEFE098411 /* WBQueryPanelStacked.xib in Resources */,
 				6A0474B084DEE88FCFE8F57E /* WBSignInPanel.xib in Resources */,
@@ -458,6 +472,7 @@
 				19DCBE9A2F0F075791EB9C80 /* ODWExtension.m in Sources */,
 				B8E10D3438ACD092C0A8C411 /* ODWNavigatorViewController.m in Sources */,
 				7BCC16579FF19C80D5C7B29B /* ODWServiceSheet.m in Sources */,
+				6B866B41F17BBA6DF1E459DD /* ODWNewRequestSheet.m in Sources */,
 				12B05E87CD77EF101D6B043A /* ODWServices.m in Sources */,
 				BD59A44D458FE085EC75E1CB /* ODWTemplates.m in Sources */,
 				3F8B80C7C7D6D2007F3854E8 /* WBConnection.m in Sources */,
@@ -484,6 +499,7 @@
 				A37CAA97D7665BA18498F629 /* ODWExtension.m in Sources */,
 				AAA6999EDF9E39468186B08A /* ODWNavigatorViewController.m in Sources */,
 				519297B1C1D8C9C986A00132 /* ODWServiceSheet.m in Sources */,
+				CCD5E66BFC4CDF2F3D22C6C4 /* ODWNewRequestSheet.m in Sources */,
 				3913DE99B91CCA79A55BD150 /* ODWServices.m in Sources */,
 				6A868ED9092D01F0E6411BE1 /* ODWTemplates.m in Sources */,
 				19A19DD398F48EC11D6785B1 /* WBConnection.m in Sources */,

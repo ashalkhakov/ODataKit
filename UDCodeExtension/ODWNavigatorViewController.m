@@ -339,20 +339,6 @@ typedef NS_ENUM(NSInteger, ODWNodeKind) {
 
 #pragma mark Requests
 
-// A new builder document of the service's: the file's request, named
-// (its tab's title; Save's file name); sent once it is shown, when asked.
-- (void)openBuilderOfFile:(NSDictionary *)file named:(NSString *)name service:(ODWService *)service execute:(BOOL)execute
-{
-  ODWServices *services = _services;
-  id<UDWorkbench> workbench = services.workbench;
-  services.executesNextBuilder = execute;
-  [workbench openUntitledDocumentWithText:[ODWBuilderViewController textOfFile:file service:service.name]
-                             languageMode:@"odataq" name:name];
-  services.executesNextBuilder = NO;
-  UDCodeDocument *document = workbench.selectedDocument;
-  if (document) [services setService:service ofDocument:document];
-}
-
 - (IBAction)newQueryBuilder:(id)sender
 {
   ODWNode *node = [self actedNode];
@@ -365,7 +351,7 @@ typedef NS_ENUM(NSInteger, ODWNodeKind) {
   if (entity.length && service.connection.model.entitiesByName[entity]) query = @{ @"entity": entity };
   NSString *name = node.kind == ODWNodeEntitySet ? [NSString stringWithFormat:@"%@ Query", node.title]
                                                  : [service.name stringByAppendingString:@" Query"];
-  [self openBuilderOfFile:@{ @"request": @"query", @"query": query } named:name service:service execute:NO];
+  [_services openBuilderOfFile:@{ @"request": @"query", @"query": query } named:name service:service execute:NO];
 }
 
 // A builder set up for a request of the item's: an entity set's (its
@@ -378,12 +364,10 @@ typedef NS_ENUM(NSInteger, ODWNodeKind) {
   if (node.kind == ODWNodeEntitySet) {
     ODWTemplate kind = (ODWTemplate)[sender tag];
     NSDictionary *file = ODWTemplateOfEntitySet(schema, node.title, kind);
-    NSArray *names = @[ @"%@ Query", @"%@ by Key", @"%@ Count", @"New %@", @"%@ Update", @"%@ Delete" ];
-    NSString *name = [NSString stringWithFormat:names[(NSUInteger)MIN(MAX(kind, 0), 5)], node.title];
-    if (file) [self openBuilderOfFile:file named:name service:node.service execute:NO];
+    if (file) [_services openBuilderOfFile:file named:ODWTemplateNameOfEntitySet(node.title, kind) service:node.service execute:NO];
   } else if (node.kind == ODWNodeOperation) {
     NSDictionary *file = ODWTemplateOfOperation(schema, node.title);
-    if (file) [self openBuilderOfFile:file named:[node.title stringByAppendingString:@" Call"] service:node.service execute:NO];
+    if (file) [_services openBuilderOfFile:file named:ODWTemplateNameOfOperation(node.title) service:node.service execute:NO];
   }
 }
 
@@ -407,7 +391,7 @@ typedef NS_ENUM(NSInteger, ODWNodeKind) {
     BOOL set = node.kind == ODWNodeEntitySet;
     NSDictionary *file = !schema ? nil : set ? ODWTemplateOfEntitySet(schema, node.title, ODWTemplateGetAll) : ODWTemplateOfOperation(schema, node.title);
     NSString *name = [node.title stringByAppendingString:set ? @" Query" : @" Call"];
-    if (file) [self openBuilderOfFile:file named:name service:node.service execute:set];
+    if (file) [_services openBuilderOfFile:file named:name service:node.service execute:set];
   } else if (!node.service.connected && !node.service.connecting) {
     [_services connect:node.service];
   }

@@ -29,6 +29,10 @@ typedef NS_ENUM(NSInteger, ODWTemplate) {
 // when the schema has no such entity set, or operation import.
 FOUNDATION_EXPORT NSDictionary *_Nullable ODWTemplateOfEntitySet(ODataSchema *schema, NSString *entitySet, ODWTemplate kind);
 FOUNDATION_EXPORT NSDictionary *_Nullable ODWTemplateOfOperation(ODataSchema *schema, NSString *operationImport);
+// A request's name (its tab's title; Save's file name): Products Query,
+// Products by Key, New Products, …; GetNearestAirport Call.
+FOUNDATION_EXPORT NSString *ODWTemplateNameOfEntitySet(NSString *entitySet, ODWTemplate kind);
+FOUNDATION_EXPORT NSString *ODWTemplateNameOfOperation(NSString *operationImport);
 
 // An entity set's entity, as the model built from $metadata names it (its
 // type's simple name); the entity set of an entity of the model.
