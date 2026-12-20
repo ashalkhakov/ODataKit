@@ -17,6 +17,7 @@ const NSInteger ODWNewRequestCall = 6;
 @property (nonatomic, readwrite, weak) IBOutlet NSPopUpButton *targetPopup;
 @property (nonatomic, readwrite, weak) IBOutlet NSTextField *problemLabel;
 @property (nonatomic, readwrite, weak) IBOutlet NSButton *createButton;
+@property (nonatomic, readwrite, weak) IBOutlet NSButton *previousButton;
 @end
 
 @implementation ODWNewRequestSheet {
@@ -51,6 +52,7 @@ const NSInteger ODWNewRequestCall = 6;
 {
   _done = [done copy];
   _parent = window;
+  _previousButton.hidden = _previous == nil;
   if (window) {
     [window beginSheet:_sheet completionHandler:nil];
   } else {
@@ -193,6 +195,14 @@ const NSInteger ODWNewRequestCall = 6;
 {
   (void)sender;
   [self endWithService:nil file:nil name:nil];
+}
+
+- (IBAction)goPrevious:(id)sender
+{
+  (void)sender;
+  void (^previous)(void) = _previous;
+  [self endWithService:nil file:nil name:nil];
+  if (previous) previous();
 }
 
 @end

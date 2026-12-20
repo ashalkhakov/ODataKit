@@ -47,17 +47,25 @@ NSString *const ODWNewRequestCommand = @"odata.newRequest";
   return service;
 }
 
-- (void)newRequestInWorkbench:(id<UDWorkbench>)workbench
+- (ODWNewRequestSheet *)newRequestInWorkbench:(id<UDWorkbench>)workbench
 {
   ODWServices *services = [self servicesOf:workbench];
   ODWNewRequestSheet *sheet = [[ODWNewRequestSheet alloc] initWithServices:services service:[self currentServiceOf:workbench]];
   __weak ODWExtension *weak = self;
+  __weak id<UDWorkbench> weakWorkbench = workbench;
   _newRequestSheet = sheet;
+  sheet.previous = ^{
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [[UDCommandRegistry sharedRegistry] executeCommand:UDCommandShowNewFileEntries workbench:weakWorkbench
+                                               arguments:@[ ODWNewRequestCommand ]];
+    });
+  };
   [sheet beginSheetForWindow:workbench.window done:^(ODWService *service, NSDictionary *file, NSString *name) {
     if (service && file) [services openBuilderOfFile:file named:name service:service execute:NO];
     ODWExtension *me = weak;
     if (me) me->_newRequestSheet = nil;
   }];
+  return sheet;
 }
 
 - (void)extensionWillUnload:(NSBundle *)bundle

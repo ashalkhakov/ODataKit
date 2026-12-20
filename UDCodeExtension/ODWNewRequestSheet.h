@@ -21,9 +21,13 @@ FOUNDATION_EXPORT const NSInteger ODWNewRequestCall;
 - (nullable instancetype)initWithServices:(ODWServices *)services service:(nullable ODWService *)service NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 // done: the service, the builder's file of the request and its name; nils
-// when cancelled.
+// when cancelled or gone back.
 - (void)beginSheetForWindow:(nullable NSWindow *)window
                        done:(void (^)(ODWService *_Nullable service, NSDictionary *_Nullable file, NSString *_Nullable name))done;
+
+// Previous (Xcode's): run after the sheet ends, to go back to the template
+// chooser; nil: no Previous.
+@property (nonatomic, copy, nullable) void (^previous)(void);
 
 @property (nonatomic, readonly) NSWindow *sheet;
 @property (nonatomic, weak, readonly) NSPopUpButton *servicePopup;
@@ -32,6 +36,7 @@ FOUNDATION_EXPORT const NSInteger ODWNewRequestCall;
 @property (nonatomic, weak, readonly) NSPopUpButton *targetPopup;
 @property (nonatomic, weak, readonly) NSTextField *problemLabel;
 @property (nonatomic, weak, readonly) NSButton *createButton;
+@property (nonatomic, weak, readonly) NSButton *previousButton;
 
 @property (nonatomic, readonly, nullable) ODWService *chosenService;
 // The service chosen, connected when it is not, what it serves listed.
@@ -48,6 +53,7 @@ FOUNDATION_EXPORT const NSInteger ODWNewRequestCall;
 - (IBAction)addService:(nullable id)sender;
 - (IBAction)create:(nullable id)sender;
 - (IBAction)cancel:(nullable id)sender;
+- (IBAction)goPrevious:(nullable id)sender;
 
 @end
 

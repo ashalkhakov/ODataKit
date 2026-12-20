@@ -68,7 +68,8 @@ in the OData navigator, else the open request's), the **Request** (Insert
 Request's kinds, or **Call**), and the **Entity Set** or **Operation** it is
 of. The service chosen is connected, if it is not already, to list what it
 serves; one that does not connect says why. **Add Service…** adds one there.
-**Create** opens the request's builder, untitled, as Insert Request does.
+**Create** opens the request's builder, untitled, as Insert Request does;
+**Previous** goes back to the template chooser, Request… selected.
 
 The **Request** popup says what kind it is:
 
@@ -167,7 +168,8 @@ The extension's segment of the bottom area has three panes:
   `.odataq` documents (`-workbench:canRunDocument:`,
   `-workbench:runDocument:selection:all:`), and registers `odata.newRequest`
   (File > New > File from Template…'s Request), which shows
-  `ODWNewRequestSheet` on the window.
+  `ODWNewRequestSheet` on the window; its Previous runs UDCode's New File…
+  (`welcome.showNewFileEntries`) with `odata.newRequest`.
 - **`ODWServices`**, a window's services: kept where they say, connected
   through the Workbench's `WBConnection` (the built-in service's
   `WorkbenchEngine`, or the network), signed in with `ODataSignIn` and

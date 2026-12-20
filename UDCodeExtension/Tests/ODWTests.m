@@ -712,4 +712,34 @@
   XCTAssertFalse(sheet.targetPopup.isEnabled);
 }
 
+// Previous ends the options and runs New File… again, Request selected,
+// for the window; without a Previous to run, it is hidden.
+- (void)testNewRequestOptionsGoBackToTheChooser
+{
+  ODWNewRequestSheet *plain = [[ODWNewRequestSheet alloc] initWithServices:_services service:nil];
+  [plain beginSheetForWindow:nil done:^(ODWService *service, NSDictionary *file, NSString *name) {}];
+  XCTAssertTrue(plain.previousButton.isHidden);
+  [plain cancel:nil];
+
+  __block id ranFor = nil;
+  __block NSArray *ranWith = nil;
+  [[UDCommandRegistry sharedRegistry] registerCommand:UDCommandShowNewFileEntries
+                                              handler:^id(id<UDWorkbench> workbench, NSArray *arguments) {
+    ranFor = workbench;
+    ranWith = arguments;
+    return nil;
+  }];
+  ODWExtension *extension = [[ODWExtension alloc] init];
+  [extension extensionDidLoad:[NSBundle bundleForClass:[ODWExtension class]]];
+  ODWNewRequestSheet *sheet = [extension newRequestInWorkbench:(id<UDWorkbench>)_workbench];
+  XCTAssertNotNil(sheet);
+  XCTAssertFalse(sheet.previousButton.isHidden);
+  XCTAssertEqualObjects(sheet.previousButton.title, @"Previous");
+  [sheet goPrevious:nil];
+  XCTAssertFalse(sheet.sheet.isVisible);
+  XCTAssertTrue([self waitFor:^{ return (BOOL)(ranWith != nil); }]);
+  XCTAssertEqual(ranFor, _workbench);
+  XCTAssertEqualObjects(ranWith, @[ ODWNewRequestCommand ]);
+}
+
 @end
