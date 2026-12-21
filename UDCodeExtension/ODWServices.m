@@ -3,6 +3,7 @@
 
 #import "ODWServices.h"
 #import "WBSignInPanel.h"
+#import "ODWBuilderViewController.h"
 #import <ODataSync/ODataSignIn.h>
 #import <OTelKit/OTelKit.h>
 
@@ -438,6 +439,17 @@ static NSString *const ODWCredentialService = @"UDCode OData";
     if (connected.count == 1) service = connected.firstObject;
   }
   return service;
+}
+
+- (void)openBuilderOfFile:(NSDictionary *)file named:(NSString *)name service:(ODWService *)service execute:(BOOL)execute
+{
+  id<UDWorkbench> workbench = self.workbench;
+  self.executesNextBuilder = execute;
+  [workbench openUntitledDocumentWithText:[ODWBuilderViewController textOfFile:file service:service.name]
+                             languageMode:@"odataq" name:name];
+  self.executesNextBuilder = NO;
+  UDCodeDocument *document = workbench.selectedDocument;
+  if (document) [self setService:service ofDocument:document];
 }
 
 - (void)setService:(ODWService *)service ofDocument:(UDCodeDocument *)document

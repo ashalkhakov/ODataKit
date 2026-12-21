@@ -244,6 +244,17 @@ NSDictionary *ODWTemplateOfEntitySet(ODataSchema *schema, NSString *set, ODWTemp
   return nil;
 }
 
+NSString *ODWTemplateNameOfEntitySet(NSString *set, ODWTemplate kind)
+{
+  NSArray *names = @[ @"%@ Query", @"%@ by Key", @"%@ Count", @"New %@", @"%@ Update", @"%@ Delete" ];
+  return [NSString stringWithFormat:names[(NSUInteger)MIN(MAX(kind, 0), 5)], set];
+}
+
+NSString *ODWTemplateNameOfOperation(NSString *name)
+{
+  return [name stringByAppendingString:@" Call"];
+}
+
 NSDictionary *ODWTemplateOfOperation(ODataSchema *schema, NSString *name)
 {
   if (!schema.operationImports[name]) return nil;

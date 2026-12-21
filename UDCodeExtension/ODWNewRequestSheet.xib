@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.Cocoa.XIB" version="3.0" toolsVersion="24127" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none" useAutolayout="NO" customObjectInstantitationMethod="direct">
+    <dependencies>
+        <deployment identifier="macosx"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="24127"/>
+    </dependencies>
+    <objects>
+        <customObject id="-2" userLabel="File's Owner" customClass="ODWNewRequestSheet">
+            <connections>
+                <outlet property="sheet" destination="NQ-sheet" id="NQ-o-sheet"/>
+                <outlet property="servicePopup" destination="NQ-service" id="NQ-o-service"/>
+                <outlet property="requestPopup" destination="NQ-request" id="NQ-o-request"/>
+                <outlet property="targetLabel" destination="NQ-l-target" id="NQ-o-targetLabel"/>
+                <outlet property="targetPopup" destination="NQ-target" id="NQ-o-target"/>
+                <outlet property="problemLabel" destination="NQ-problem" id="NQ-o-problem"/>
+                <outlet property="createButton" destination="NQ-create" id="NQ-o-create"/>
+                <outlet property="previousButton" destination="NQ-previous" id="NQ-o-previous"/>
+            </connections>
+        </customObject>
+        <customObject id="-1" userLabel="First Responder" customClass="FirstResponder"/>
+        <customObject id="-3" userLabel="Application" customClass="NSObject"/>
+        <window title="New Request" allowsToolTipsWhenApplicationIsInactive="NO" autorecalculatesKeyViewLoop="NO" releasedWhenClosed="NO" visibleAtLaunch="NO" animationBehavior="default" id="NQ-sheet" customClass="NSPanel">
+            <windowStyleMask key="styleMask" titled="YES"/>
+            <rect key="contentRect" x="0.0" y="0.0" width="520" height="228"/>
+            <view key="contentView" id="NQ-content">
+                <rect key="frame" x="0" y="20" width="520" height="228"/>
+                <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                <subviews>
+                    <textField verticalHuggingPriority="750" id="NQ-prompt">
+                        <rect key="frame" x="18" y="192" width="484" height="16"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES"/>
+                        <textFieldCell key="cell" lineBreakMode="truncatingTail" title="Choose options for your new request:" id="NQ-prompt-cell">
+                            <font key="font" metaFont="systemBold"/>
+                            <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
+                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                        </textFieldCell>
+                    </textField>
+                    <textField verticalHuggingPriority="750" id="NQ-l-service">
+                        <rect key="frame" x="18" y="156" width="84" height="16"/>
+                        <autoresizingMask key="autoresizingMask" flexibleMinY="YES"/>
+                        <textFieldCell key="cell" lineBreakMode="truncatingTail" alignment="right" title="Service:" id="NQ-l-service-cell">
+                            <font key="font" metaFont="system"/>
+                            <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
+                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                        </textFieldCell>
+                    </textField>
+                    <popUpButton verticalHuggingPriority="750" id="NQ-service">
+                        <rect key="frame" x="106" y="150" width="270" height="26"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES"/>
+                        <popUpButtonCell key="cell" type="push" title="" bezelStyle="rounded" alignment="left" lineBreakMode="truncatingTail" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" id="NQ-service-cell">
+                            <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
+                            <font key="font" metaFont="system"/>
+                            <menu key="menu" id="NQ-service-menu">
+                                <items>
+                                </items>
+                            </menu>
+                        </popUpButtonCell>
+                        <connections>
+                            <action selector="serviceChosen:" target="-2" id="NQ-service-a"/>
+                        </connections>
+                    </popUpButton>
+                    <button verticalHuggingPriority="750" id="NQ-add">
+                        <rect key="frame" x="378" y="146" width="128" height="32"/>
+                        <autoresizingMask key="autoresizingMask" flexibleMinX="YES" flexibleMinY="YES"/>
+                        <buttonCell key="cell" type="push" title="Add Service…" bezelStyle="rounded" alignment="center" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="NQ-add-cell">
+                            <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
+                            <font key="font" metaFont="system"/>
+                        </buttonCell>
+                        <connections>
+                            <action selector="addService:" target="-2" id="NQ-add-a"/>
+                        </connections>
+                    </button>
+                    <textField verticalHuggingPriority="750" id="NQ-l-request">
+                        <rect key="frame" x="18" y="124" width="84" height="16"/>
+                        <autoresizingMask key="autoresizingMask" flexibleMinY="YES"/>
+                        <textFieldCell key="cell" lineBreakMode="truncatingTail" alignment="right" title="Request:" id="NQ-l-request-cell">
+                            <font key="font" metaFont="system"/>
+                            <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
+                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                        </textFieldCell>
+                    </textField>
+                    <popUpButton verticalHuggingPriority="750" id="NQ-request">
+                        <rect key="frame" x="106" y="118" width="200" height="26"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES"/>
+                        <popUpButtonCell key="cell" type="push" title="" bezelStyle="rounded" alignment="left" lineBreakMode="truncatingTail" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" id="NQ-request-cell">
+                            <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
+                            <font key="font" metaFont="system"/>
+                            <menu key="menu" id="NQ-request-menu">
+                                <items>
+                                    <menuItem title="GET All" state="on" tag="0" id="NQ-request-0"/>
+                                    <menuItem title="GET by Key" tag="1" id="NQ-request-1"/>
+                                    <menuItem title="GET $count" tag="2" id="NQ-request-2"/>
+                                    <menuItem title="POST a New One" tag="3" id="NQ-request-3"/>
+                                    <menuItem title="PATCH One" tag="4" id="NQ-request-4"/>
+                                    <menuItem title="DELETE One" tag="5" id="NQ-request-5"/>
+                                    <menuItem isSeparatorItem="YES" id="NQ-request-sep"/>
+                                    <menuItem title="Call" tag="6" id="NQ-request-6"/>
+                                </items>
+                            </menu>
+                        </popUpButtonCell>
+                        <connections>
+                            <action selector="requestChosen:" target="-2" id="NQ-request-a"/>
+                        </connections>
+                    </popUpButton>
+                    <textField verticalHuggingPriority="750" id="NQ-l-target">
+                        <rect key="frame" x="18" y="92" width="84" height="16"/>
+                        <autoresizingMask key="autoresizingMask" flexibleMinY="YES"/>
+                        <textFieldCell key="cell" lineBreakMode="truncatingTail" alignment="right" title="Entity Set:" id="NQ-l-target-cell">
+                            <font key="font" metaFont="system"/>
+                            <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
+                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                        </textFieldCell>
+                    </textField>
+                    <popUpButton verticalHuggingPriority="750" id="NQ-target">
+                        <rect key="frame" x="106" y="86" width="397" height="26"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" flexibleMinY="YES"/>
+                        <popUpButtonCell key="cell" type="push" title="" bezelStyle="rounded" alignment="left" lineBreakMode="truncatingTail" borderStyle="borderAndBezel" imageScaling="proportionallyDown" inset="2" id="NQ-target-cell">
+                            <behavior key="behavior" lightByBackground="YES" lightByGray="YES"/>
+                            <font key="font" metaFont="system"/>
+                            <menu key="menu" id="NQ-target-menu">
+                                <items>
+                                </items>
+                            </menu>
+                        </popUpButtonCell>
+                        <connections>
+                            <action selector="targetChosen:" target="-2" id="NQ-target-a"/>
+                        </connections>
+                    </popUpButton>
+                    <textField verticalHuggingPriority="750" id="NQ-problem">
+                        <rect key="frame" x="18" y="50" width="484" height="32"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES"/>
+                        <textFieldCell key="cell" title="" id="NQ-problem-cell">
+                            <font key="font" metaFont="smallSystem"/>
+                            <color key="textColor" name="secondaryLabelColor" catalog="System" colorSpace="catalog"/>
+                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                        </textFieldCell>
+                    </textField>
+                    <button verticalHuggingPriority="750" id="NQ-cancel">
+                        <rect key="frame" x="12" y="12" width="92" height="32"/>
+                        <autoresizingMask key="autoresizingMask" flexibleMaxX="YES"/>
+                        <buttonCell key="cell" type="push" title="Cancel" bezelStyle="rounded" alignment="center" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="NQ-cancel-cell">
+                            <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
+                            <font key="font" metaFont="system"/>
+                            <string key="keyEquivalent" base64-UTF8="YES">Gw</string>
+                        </buttonCell>
+                        <connections>
+                            <action selector="cancel:" target="-2" id="NQ-cancel-a"/>
+                        </connections>
+                    </button>
+                    <button verticalHuggingPriority="750" id="NQ-previous">
+                        <rect key="frame" x="316" y="12" width="92" height="32"/>
+                        <autoresizingMask key="autoresizingMask" flexibleMinX="YES"/>
+                        <buttonCell key="cell" type="push" title="Previous" bezelStyle="rounded" alignment="center" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="NQ-previous-cell">
+                            <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
+                            <font key="font" metaFont="system"/>
+                        </buttonCell>
+                        <connections>
+                            <action selector="goPrevious:" target="-2" id="NQ-previous-a"/>
+                        </connections>
+                    </button>
+                    <button verticalHuggingPriority="750" id="NQ-create">
+                        <rect key="frame" x="408" y="12" width="98" height="32"/>
+                        <autoresizingMask key="autoresizingMask" flexibleMinX="YES"/>
+                        <buttonCell key="cell" type="push" title="Create" bezelStyle="rounded" alignment="center" borderStyle="border" imageScaling="proportionallyDown" inset="2" id="NQ-create-cell">
+                            <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
+                            <font key="font" metaFont="system"/>
+                            <string key="keyEquivalent" base64-UTF8="YES">DQ</string>
+                        </buttonCell>
+                        <connections>
+                            <action selector="create:" target="-2" id="NQ-create-a"/>
+                        </connections>
+                    </button>
+                </subviews>
+            </view>
+        </window>
+    </objects>
+</document>

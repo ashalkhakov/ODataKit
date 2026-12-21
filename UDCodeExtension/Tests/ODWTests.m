@@ -10,6 +10,7 @@
 #import "ODWNavigatorViewController.h"
 #import "ODWBottomViewController.h"
 #import "ODWServiceSheet.h"
+#import "ODWNewRequestSheet.h"
 #import "ODWExtension.h"
 #import "ODWBuilderViewController.h"
 #import "WBQueryPanel.h"
@@ -617,6 +618,128 @@
   ODWService *typed = [sheet typedService];
   XCTAssertEqualObjects(typed.name, @"Orders");
   XCTAssertFalse(typed.inProject);
+}
+
+#pragma mark File › New › File from Template…'s Request
+
+// Its command in the file/newFile menu (LanguageInfo.plist), registered as
+// the extension loads.
+- (void)testNewRequestIsInFileNewsMenu
+{
+  NSString *path = [[NSBundle bundleForClass:[ODWExtension class]] pathForResource:@"LanguageInfo" ofType:@"plist"];
+  NSDictionary *contributes = [NSDictionary dictionaryWithContentsOfFile:path][@"contributes"];
+  XCTAssertNotNil(contributes, @"%@", path);
+  UDCommandRegistry *commands = [[UDCommandRegistry alloc] init];
+  [commands addContributions:contributes source:@"OData Workbench"];
+  NSArray<UDMenuEntry *> *entries = [commands entriesOfMenu:UDMenuNewFile];
+  XCTAssertEqualObjects([entries valueForKey:@"command"], @[ ODWNewRequestCommand ]);
+  XCTAssertEqualObjects([entries valueForKey:@"title"], @[ @"Request…" ]);
+  XCTAssertEqualObjects([entries valueForKey:@"group"], @[ @"OData" ]);
+  [[[ODWExtension alloc] init] extensionDidLoad:[NSBundle bundleForClass:[ODWExtension class]]];
+  XCTAssertTrue([[UDCommandRegistry sharedRegistry] hasCommand:ODWNewRequestCommand]);
+}
+
+// Its options: the window's services, the first connected to list what it
+// serves; the navigator's Insert Request kinds and a call; Create gives the
+// builder's file of the request and its name, opened untitled.
+- (void)testNewRequestOptionsAreWhatTheServiceServes
+{
+  ODWNewRequestSheet *sheet = [[ODWNewRequestSheet alloc] initWithServices:_services service:nil];
+  XCTAssertNotNil(sheet);
+  ODWService *builtIn = [_services serviceNamed:@"Built-in Sample"];
+  XCTAssertEqual(sheet.chosenService, builtIn);
+  XCTAssertEqualObjects(sheet.servicePopup.itemTitles, [_services.services valueForKey:@"name"]);
+  XCTAssertEqualObjects(sheet.requestPopup.itemTitles,
+                        (@[ @"GET All", @"GET by Key", @"GET $count", @"POST a New One", @"PATCH One", @"DELETE One", @"", @"Call" ]));
+  XCTAssertTrue([self waitFor:^{ return (BOOL)(sheet.targetPopup.numberOfItems > 0); }], @"%@", sheet.problemLabel.stringValue);
+  XCTAssertEqualObjects(sheet.targetLabel.stringValue, @"Entity Set:");
+  XCTAssertEqualObjects(sheet.targetPopup.itemTitles, builtIn.entitySetNames);
+  XCTAssertEqualObjects(sheet.problemLabel.stringValue, @"");
+  XCTAssertTrue(sheet.createButton.isEnabled);
+
+  [sheet.requestPopup selectItemWithTag:ODWTemplateGetByKey];
+  [sheet requestChosen:nil];
+  [sheet.targetPopup selectItemWithTitle:@"Products"];
+  [sheet targetChosen:nil];
+  __block ODWService *chosenService = nil;
+  __block NSDictionary *chosenFile = nil;
+  __block NSString *chosenName = nil;
+  [sheet beginSheetForWindow:nil done:^(ODWService *service, NSDictionary *file, NSString *name) {
+    chosenService = service;
+    chosenFile = file;
+    chosenName = name;
+  }];
+  [sheet create:nil];
+  XCTAssertEqual(chosenService, builtIn);
+  XCTAssertEqualObjects(chosenFile, ODWTemplateOfEntitySet(builtIn.connection.store.schema, @"Products", ODWTemplateGetByKey));
+  XCTAssertEqualObjects(chosenName, @"Products by Key");
+
+  [_services openBuilderOfFile:chosenFile named:chosenName service:chosenService execute:NO];
+  XCTAssertEqual(_workbench.opened.count, (NSUInteger)1);
+  NSDictionary *file = [self fileOfText:[_workbench.opened.lastObject.textModel getValue]];
+  XCTAssertEqualObjects(file[@"service"], @"Built-in Sample");
+  XCTAssertEqualObjects(file[@"key"][@"ProductID"], @"1");
+  XCTAssertEqual([_services serviceOfDocument:_workbench.opened.lastObject], builtIn);
+}
+
+// A call: the service's operations, the call's file and name.
+- (void)testNewRequestOptionsCallAnOperation
+{
+  ODWService *builtIn = [self connectedBuiltIn];
+  ODWNewRequestSheet *sheet = [[ODWNewRequestSheet alloc] initWithServices:_services service:builtIn];
+  [sheet.requestPopup selectItemWithTag:ODWNewRequestCall];
+  [sheet requestChosen:nil];
+  XCTAssertEqualObjects(sheet.targetLabel.stringValue, @"Operation:");
+  XCTAssertEqualObjects(sheet.targetPopup.itemTitles, builtIn.operationNames);
+  XCTAssertGreaterThan(builtIn.operationNames.count, 0u);
+  NSString *operation = builtIn.operationNames.firstObject;
+  XCTAssertEqualObjects(sheet.chosenFile, ODWTemplateOfOperation(builtIn.connection.store.schema, operation));
+  XCTAssertEqualObjects(sheet.chosenName, ([operation stringByAppendingString:@" Call"]));
+}
+
+// A service that does not connect: why, and nothing to create.
+- (void)testNewRequestOptionsOfAServiceThatDoesNotConnect
+{
+  ODWService *nowhere = [ODWServices serviceNamed:@"Nowhere" root:[NSURL URLWithString:@"http://127.0.0.1:9/odata/"] inProject:NO];
+  [_services addService:nowhere];
+  nowhere = [_services serviceNamed:@"Nowhere"];
+  ODWNewRequestSheet *sheet = [[ODWNewRequestSheet alloc] initWithServices:_services service:nowhere];
+  XCTAssertFalse(sheet.createButton.isEnabled);
+  XCTAssertTrue([self waitFor:^{ return (BOOL)!nowhere.connecting; }]);
+  XCTAssertFalse(nowhere.connected);
+  XCTAssertGreaterThan(sheet.problemLabel.stringValue.length, 0u);
+  XCTAssertFalse(sheet.createButton.isEnabled);
+  XCTAssertFalse(sheet.targetPopup.isEnabled);
+}
+
+// Previous ends the options and runs New File… again, Request selected,
+// for the window; without a Previous to run, it is hidden.
+- (void)testNewRequestOptionsGoBackToTheChooser
+{
+  ODWNewRequestSheet *plain = [[ODWNewRequestSheet alloc] initWithServices:_services service:nil];
+  [plain beginSheetForWindow:nil done:^(ODWService *service, NSDictionary *file, NSString *name) {}];
+  XCTAssertTrue(plain.previousButton.isHidden);
+  [plain cancel:nil];
+
+  __block id ranFor = nil;
+  __block NSArray *ranWith = nil;
+  [[UDCommandRegistry sharedRegistry] registerCommand:UDCommandShowNewFileEntries
+                                              handler:^id(id<UDWorkbench> workbench, NSArray *arguments) {
+    ranFor = workbench;
+    ranWith = arguments;
+    return nil;
+  }];
+  ODWExtension *extension = [[ODWExtension alloc] init];
+  [extension extensionDidLoad:[NSBundle bundleForClass:[ODWExtension class]]];
+  ODWNewRequestSheet *sheet = [extension newRequestInWorkbench:(id<UDWorkbench>)_workbench];
+  XCTAssertNotNil(sheet);
+  XCTAssertFalse(sheet.previousButton.isHidden);
+  XCTAssertEqualObjects(sheet.previousButton.title, @"Previous");
+  [sheet goPrevious:nil];
+  XCTAssertFalse(sheet.sheet.isVisible);
+  XCTAssertTrue([self waitFor:^{ return (BOOL)(ranWith != nil); }]);
+  XCTAssertEqual(ranFor, _workbench);
+  XCTAssertEqualObjects(ranWith, @[ ODWNewRequestCommand ]);
 }
 
 @end

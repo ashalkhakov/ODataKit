@@ -27,6 +27,7 @@ ODW_OBJC_FILES = \
 	ODWBuilderViewController.m \
 	ODWExtension.m \
 	ODWNavigatorViewController.m \
+	ODWNewRequestSheet.m \
 	ODWServiceSheet.m \
 	ODWServices.m \
 	ODWTemplates.m
@@ -35,6 +36,7 @@ ODW_RESOURCE_FILES = \
 	ODWBottom.xib \
 	ODWBuilder.xib \
 	ODWNavigator.xib \
+	ODWNewRequestSheet.xib \
 	ODWServiceSheet.xib
 OData_OBJC_FILES = $(ODW_OBJC_FILES) $(addprefix $(WORKBENCH)/,$(WORKBENCH_KIT_OBJC_FILES))
 OData_RESOURCE_FILES = $(ODW_RESOURCE_FILES) $(addprefix $(WORKBENCH)/,$(WORKBENCH_KIT_RESOURCE_FILES))

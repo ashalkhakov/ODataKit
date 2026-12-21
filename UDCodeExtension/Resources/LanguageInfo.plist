@@ -20,5 +20,31 @@
 			<string>json</string>
 		</dict>
 	</array>
+	<key>contributes</key>
+	<dict>
+		<key>commands</key>
+		<array>
+			<dict>
+				<key>command</key>
+				<string>odata.newRequest</string>
+				<key>title</key>
+				<string>New Request…</string>
+				<key>shortTitle</key>
+				<string>Request…</string>
+			</dict>
+		</array>
+		<key>menus</key>
+		<dict>
+			<key>file/newFile</key>
+			<array>
+				<dict>
+					<key>command</key>
+					<string>odata.newRequest</string>
+					<key>group</key>
+					<string>OData</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 </dict>
 </plist>

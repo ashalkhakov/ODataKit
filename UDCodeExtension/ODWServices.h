@@ -119,6 +119,10 @@ typedef NS_ENUM(NSInteger, ODWServiceKind) {
 // the only one connected, else none.
 - (nullable ODWService *)serviceOfDocument:(UDCodeDocument *)document;
 - (void)setService:(nullable ODWService *)service ofDocument:(UDCodeDocument *)document;
+// A new builder document of the service's, untitled, in the window: the
+// file's request (ODWTemplates), named (its tab's title; Save's file name);
+// sent once it is shown, when asked.
+- (void)openBuilderOfFile:(NSDictionary *)file named:(NSString *)name service:(ODWService *)service execute:(BOOL)execute;
 
 // A request (the builder's), titled, to a service that is connected; its
 // answer told by ODWAnswerNotification.

@@ -61,6 +61,16 @@ request builder, against a service of yours. **New Query Builder** (a right
 click on a service, or on one of its entity sets) opens one; so does
 double-clicking an entity set, which also sends it.
 
+**File > New > File from Template…** lists **Request…** under OData (the
+extension's `odata.newRequest` command, in VS Code's `file/newFile` menu).
+Its options are Xcode's way: the **Service** (to start with, the one selected
+in the OData navigator, else the open request's), the **Request** (Insert
+Request's kinds, or **Call**), and the **Entity Set** or **Operation** it is
+of. The service chosen is connected, if it is not already, to list what it
+serves; one that does not connect says why. **Add Service…** adds one there.
+**Create** opens the request's builder, untitled, as Insert Request does;
+**Previous** goes back to the template chooser, Request… selected.
+
 The **Request** popup says what kind it is:
 
 - **Query (GET)**: the Workbench's query panel, a field or a list a row: an
@@ -156,25 +166,31 @@ The extension's segment of the bottom area has three panes:
   (`LanguageInfo.plist`) and its editor, the navigator and the bottom
   area's segment, for each window; it answers UDCode's Editor > Run for
   `.odataq` documents (`-workbench:canRunDocument:`,
-  `-workbench:runDocument:selection:all:`).
+  `-workbench:runDocument:selection:all:`), and registers `odata.newRequest`
+  (File > New > File from Template…'s Request), which shows
+  `ODWNewRequestSheet` on the window; its Previous runs UDCode's New File…
+  (`welcome.showNewFileEntries`) with `odata.newRequest`.
 - **`ODWServices`**, a window's services: kept where they say, connected
   through the Workbench's `WBConnection` (the built-in service's
   `WorkbenchEngine`, or the network), signed in with `ODataSignIn` and
   `WBSignInPanel`, its secrets in UDCode's `UDCredentialStore`. A request is
   sent as built (`-[WBConnection sendRequest:done:]`: signed as the store
   signs its own, asked again once with fresh credentials after a 401),
-  inside a client span (OTelKit's `OTHTTP`).
+  inside a client span (OTelKit's `OTHTTP`). It opens a new builder
+  document of a service's, untitled (Insert Request's and File > New's).
 - **`ODWBuilderViewController`**, an `.odataq` document's editor: the kind
   of request, its fields, and for a query the Workbench's `WBQueryPanel`
   (the same panel as the Workbench's window, stacked:
   `WBQueryPanelStacked.xib`, its controls and outlets `WBQueryPanel.xib`'s)
   over the service's connection; its request the document's JSON (a
   query's WBQuery's `-dictionary` and `-takeDictionary:`).
-- **`ODWTemplates`**, the requests Insert Request and Insert Call set up,
-  and what the builder makes of them: a key's path, a call's, a body, curl.
-- **`ODWNavigatorViewController`**, **`ODWServiceSheet`** and
-  **`ODWBottomViewController`**, the navigator, the service sheet and the
-  bottom pane, each a XIB of its own; the bottom pane shows the Workbench's
+- **`ODWTemplates`**, the requests Insert Request, Insert Call and File >
+  New set up, and their names; and what the builder makes of them: a key's
+  path, a call's, a body, curl.
+- **`ODWNavigatorViewController`**, **`ODWServiceSheet`**,
+  **`ODWNewRequestSheet`** and **`ODWBottomViewController`**, the navigator,
+  the service sheet, File > New's request options and the bottom pane, each
+  a XIB of its own; the bottom pane shows the Workbench's
   `WBExchangeLog` and `WBTracesViewController`.
 
 It builds against UDCode's SDK, the `udcodekit` archives attached to each
